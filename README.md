@@ -89,6 +89,12 @@ curl 'localhost:4665/query?logid=req-7f2c&limit=10'
 # Filter by project + time range
 curl 'localhost:4665/query?project=billing-service&from=2026-09-06T00:00:00Z&limit=50'
 
+# Keyword search within a project (adjacent terms are AND-ed)
+curl 'localhost:4665/query?project=billing-service&q=charge+timeout'
+
+# ...or with alternatives: "charge OR refund"
+curl 'localhost:4665/query?project=billing-service&q=charge+OR+refund'
+
 # List parquet files (debug)
 curl localhost:4665/files
 ```

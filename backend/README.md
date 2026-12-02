@@ -47,8 +47,11 @@ maps host port `4665` to it. Override either side by editing
 ## Endpoints
 
 - `GET /healthz` → `{"status":"ok"}`
-- `GET /query?project=&logid=&from=&to=&level=&limit=&order=` — requires
-  at least one of `project` or `logid`. `from`/`to` are RFC3339.
+- `GET /query?project=&logid=&from=&to=&level=&q=&limit=&order=` — requires
+  at least one of `project` or `logid`. `from`/`to` are RFC3339. `q` is a
+  keyword expression matched against the log message: adjacent terms are
+  AND-ed, `OR` separates alternatives, and `"quoted text"` is a literal
+  phrase. Matching is case-insensitive.
 - `GET /files` — manifest of every Parquet file the API can see.
 
 ## Environment variables

@@ -160,6 +160,7 @@ Base path: `http://localhost:8080`
 |------------|--------|----------|-------------|
 | `project`  | string | one of   | Filter by project |
 | `logid`    | string | one of   | Filter by logid |
+| `q`        | string | no       | Keyword expression matched against the message |
 | `from`     | RFC3339 | no      | Lower bound timestamp |
 | `to`       | RFC3339 | no      | Upper bound timestamp |
 | `level`    | string | no       | Minimum level filter |
@@ -167,6 +168,35 @@ Base path: `http://localhost:8080`
 | `order`    | enum   | no       | `asc` / `desc` by timestamp (default desc) |
 
 Either `project` or `logid` is required.
+
+### Keyword expressions (`q`)
+
+`q` matches against the log **message** only. The expression is a flat
+list of terms — one layer, no nesting:
+
+```
+term := word | "quoted phrase"
+expr := term ((AND | OR) term)*
+```
+
+- Adjacent terms are implicitly AND-ed: `payment timeout` requires both.
+- `OR` separates alternatives and binds looser than `AND` (SQL
+  precedence), so `a OR b AND c` means `a OR (b AND c)`.
+- Quoted text is a literal phrase, and is how a term that is itself
+  `and` or `or` is expressed: `"or"`.
+- Matching is case-insensitive.
+
+Examples:
+
+| `q`                | Matches a message containing |
+|--------------------|------------------------------|
+| `timeout`          | `timeout` (any case)         |
+| `payment timeout`  | both terms, in any order     |
+| `payment OR retry` | either term                  |
+| `"payment timeout"`| that exact phrase            |
+
+The keyword is applied after the file-level index narrowing, so it
+narrows within the projects and time window the query already selected.
 
 ### Response
 
@@ -192,7 +222,7 @@ Either `project` or `logid` is required.
    - time range overlap (`from`/`to`),
    - `project` membership (if specified).
 3. For each surviving file, use parquet-go's row-group + column projection to read only relevant columns.
-4. Apply `logid` and remaining filters in memory (Parquet predicate pushdown for `project`/`level`).
+4. Apply `logid`, the keyword expression, and remaining filters in memory (Parquet predicate pushdown for `project`/`level`).
 5. Merge, sort, limit, return.
 
 Index is loaded into memory once at startup and refreshed on a timer (e.g. every 30s) or via SIGHUP.

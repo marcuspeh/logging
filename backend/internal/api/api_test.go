@@ -9,6 +9,7 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"os"
 	"path/filepath"
 	"testing"
@@ -268,6 +269,204 @@ func TestQuerySkipsCorruptParquet(t *testing.T) {
 	}
 	if resp.Count != 1 {
 		t.Errorf("expected 1 result from the good file, got %d", resp.Count)
+	}
+}
+
+// TestKeywordExpression pins the keyword expression semantics: implicit
+// AND between adjacent terms, OR for alternatives, AND binding tighter
+// than OR, quoted phrases taken literally, and case-insensitive matching.
+func TestKeywordExpression(t *testing.T) {
+	tests := []struct {
+		name    string
+		keyword string
+		message string
+		want    bool
+	}{
+		{"single term hits", "timeout", "upstream timeout", true},
+		{"single term misses", "timeout", "all good", false},
+		{"case insensitive", "TIMEOUT", "upstream Timeout", true},
+		{"implicit and", "payment timeout", "payment gateway timeout", true},
+		{"implicit and missing a term", "payment timeout", "payment failed", false},
+		{"explicit and", "payment AND timeout", "payment gateway timeout", true},
+		{"or takes either branch", "payment OR gateway", "gateway retry", true},
+		{"or misses both branches", "payment OR gateway", "completely unrelated", false},
+		{"and binds tighter than or", "alpha OR beta AND gamma", "alpha beta", true},
+		{"and binds tighter than or, second branch", "alpha OR beta AND gamma", "gamma", false},
+		{"quoted phrase must be contiguous", `"payment timeout"`, "payment gateway timeout", false},
+		{"quoted phrase hits", `"payment timeout"`, "payment timeout occurred", true},
+		{"quoted operator is a literal term", `"or"`, "the word or appears", true},
+		{"quoted phrase ignores operators", `"a and b"`, "a and b", true},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			m, err := compileKeyword(tc.keyword)
+			if err != nil {
+				t.Fatalf("compileKeyword(%q): %v", tc.keyword, err)
+			}
+			if got := m.match(tc.message); got != tc.want {
+				t.Errorf("match(%q, %q) = %v, want %v", tc.keyword, tc.message, got, tc.want)
+			}
+		})
+	}
+}
+
+func TestKeywordExpressionErrors(t *testing.T) {
+	for _, kw := range []string{`"unterminated`, "OR", "AND", `""`} {
+		if _, err := compileKeyword(kw); err == nil {
+			t.Errorf("compileKeyword(%q) = nil error, want error", kw)
+		}
+	}
+
+	// An empty expression is not an error — it just means "no filter".
+	m, err := compileKeyword("")
+	if err != nil {
+		t.Fatalf("compileKeyword(\"\"): %v", err)
+	}
+	if m != nil {
+		t.Errorf("compileKeyword(\"\") = %v, want nil matcher", m)
+	}
+}
+
+func TestQueryKeyword(t *testing.T) {
+	dir := t.TempDir()
+	base := time.Date(2026, 9, 6, 12, 0, 0, 0, time.UTC)
+	events := []model.LogEvent{
+		makeEvent(base, "billing", "req-1", "INFO", "charge succeeded amount=99.00"),
+		makeEvent(base.Add(time.Minute), "billing", "req-2", "ERROR", "payment timeout while charging"),
+		makeEvent(base.Add(2*time.Minute), "billing", "req-3", "WARN", "gateway retry scheduled"),
+		makeEvent(base.Add(3*time.Minute), "auth", "req-4", "INFO", "payment accepted"),
+	}
+	writeFixture(t, dir, events, 1<<20)
+
+	loader, _ := NewIndexLoader(dir, nil)
+	engine := NewEngine(loader, nil)
+
+	tests := []struct {
+		name    string
+		keyword string
+		want    int
+	}{
+		{"single term", "charge", 1},
+		{"no match", "nonexistent", 0},
+		{"case insensitive", "PAYMENT", 1},
+		{"implicit and", "payment timeout", 1},
+		{"or", "payment OR gateway", 2},
+		{"quoted phrase", `"payment timeout"`, 1},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			resp, err := engine.Execute(Query{Project: "billing", Keyword: tc.keyword})
+			if err != nil {
+				t.Fatalf("Execute: %v", err)
+			}
+			if resp.Count != tc.want {
+				t.Errorf("count = %d, want %d (results %+v)", resp.Count, tc.want, resp.Results)
+			}
+			for _, r := range resp.Results {
+				if r.Project != "billing" {
+					t.Errorf("unexpected project in result: %q", r.Project)
+				}
+			}
+		})
+	}
+
+	// The keyword narrows within the project rather than replacing it:
+	// "payment" matches a row in the auth project too, but a
+	// billing-scoped query must not return it.
+	resp, err := engine.Execute(Query{Project: "billing", Keyword: "payment"})
+	if err != nil {
+		t.Fatalf("Execute: %v", err)
+	}
+	if resp.Count != 1 {
+		t.Errorf("count = %d, want 1 (billing only)", resp.Count)
+	}
+	if resp.Results[0].Message != "payment timeout while charging" {
+		t.Errorf("unexpected result: %q", resp.Results[0].Message)
+	}
+}
+
+// fakeTail is a TailSource that returns a fixed set of not-yet-sealed
+// events.
+type fakeTail struct{ events []model.LogEvent }
+
+func (f *fakeTail) Tail() []model.LogEvent { return f.events }
+
+func TestQueryKeywordMatchesTail(t *testing.T) {
+	dir := t.TempDir()
+	base := time.Date(2026, 9, 6, 12, 0, 0, 0, time.UTC)
+	writeFixture(t, dir, []model.LogEvent{
+		makeEvent(base, "billing", "req-1", "INFO", "sealed charge"),
+	}, 1<<20)
+
+	loader, _ := NewIndexLoader(dir, nil)
+	tail := &fakeTail{events: []model.LogEvent{
+		makeEvent(base.Add(time.Minute), "billing", "req-2", "INFO", "pending charge"),
+		makeEvent(base.Add(2*time.Minute), "billing", "req-3", "INFO", "pending refund"),
+	}}
+	engine := NewEngine(loader, nil, tail)
+
+	// The keyword filters the tail as well as the sealed file: only the
+	// "pending charge" row matches "pending charge", not the refund.
+	resp, err := engine.Execute(Query{Project: "billing", Keyword: "pending charge"})
+	if err != nil {
+		t.Fatalf("Execute: %v", err)
+	}
+	if resp.Count != 1 {
+		t.Fatalf("count = %d, want 1 (only the pending charge)", resp.Count)
+	}
+	if resp.Results[0].Message != "pending charge" {
+		t.Errorf("unexpected result: %q", resp.Results[0].Message)
+	}
+}
+
+func TestHTTPKeywordQuery(t *testing.T) {
+	dir := t.TempDir()
+	base := time.Date(2026, 9, 6, 8, 0, 0, 0, time.UTC)
+	writeFixture(t, dir, []model.LogEvent{
+		makeEvent(base, "billing", "req-1", "INFO", "charge succeeded"),
+		makeEvent(base.Add(time.Minute), "billing", "req-2", "ERROR", "payment timeout"),
+	}, 1<<20)
+	loader, _ := NewIndexLoader(dir, nil)
+	srv := NewServer(loader, nil, nil)
+	ts := httptest.NewServer(srv.Router())
+	defer ts.Close()
+
+	// A keyword narrows the results.
+	resp, err := http.Get(ts.URL + "/query?project=billing&q=" + url.QueryEscape("payment"))
+	if err != nil {
+		t.Fatalf("GET /query: %v", err)
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != 200 {
+		t.Fatalf("status = %d, want 200", resp.StatusCode)
+	}
+	var got Response
+	if err := json.NewDecoder(resp.Body).Decode(&got); err != nil {
+		t.Fatalf("decode: %v", err)
+	}
+	if got.Count != 1 || got.Results[0].Message != "payment timeout" {
+		t.Errorf("unexpected response: %+v", got)
+	}
+
+	// A keyword alone is not enough — project (or logid) is still required.
+	resp2, err := http.Get(ts.URL + "/query?q=" + url.QueryEscape("payment"))
+	if err != nil {
+		t.Fatalf("GET /query: %v", err)
+	}
+	defer resp2.Body.Close()
+	if resp2.StatusCode != 400 {
+		t.Errorf("keyword-only status = %d, want 400", resp2.StatusCode)
+	}
+
+	// A malformed keyword is a client error, not a 500.
+	resp3, err := http.Get(ts.URL + "/query?project=billing&q=" + url.QueryEscape(`"unterminated`))
+	if err != nil {
+		t.Fatalf("GET /query: %v", err)
+	}
+	defer resp3.Body.Close()
+	if resp3.StatusCode != 400 {
+		t.Errorf("malformed keyword status = %d, want 400", resp3.StatusCode)
 	}
 }
 

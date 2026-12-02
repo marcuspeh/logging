@@ -151,9 +151,16 @@ func parseQuery(r *http.Request) (Query, error) {
 	q.Project = r.URL.Query().Get("project")
 	q.LogID = r.URL.Query().Get("logid")
 	q.Level = r.URL.Query().Get("level")
+	q.Keyword = r.URL.Query().Get("q")
 
 	if q.Project == "" && q.LogID == "" {
 		return q, errors.New("either 'project' or 'logid' query parameter is required")
+	}
+
+	// Reject a malformed keyword up front so the client gets a 400
+	// instead of a query-time failure.
+	if _, err := compileKeyword(q.Keyword); err != nil {
+		return q, fmt.Errorf("'q' must be a valid keyword expression: %w", err)
 	}
 
 	if v := r.URL.Query().Get("from"); v != "" {

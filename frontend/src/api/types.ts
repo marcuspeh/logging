@@ -40,6 +40,10 @@ export interface QueryParams {
   project?: string;
   logid?: string;
   level?: Level;
+  // Keyword is a free-text expression matched against the log message.
+  // Adjacent terms are AND-ed; "OR" separates alternatives; quoted text
+  // is a literal phrase. See backend/internal/api/keyword.go.
+  q?: string;
   from?: string; // RFC3339
   to?: string;   // RFC3339
   limit?: number;

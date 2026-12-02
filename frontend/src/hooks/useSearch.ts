@@ -114,8 +114,8 @@ export function useSearch() {
 // Used to decide whether a new fetch is a "new query" (replace) or a
 // "load more" (append).
 function signature(p: QueryParams): string {
-  const { project, logid, level, from, to, order } = p;
-  return JSON.stringify({ project, logid, level, from, to, order });
+  const { project, logid, level, q, from, to, order } = p;
+  return JSON.stringify({ project, logid, level, q, from, to, order });
 }
 
 // Append incoming rows, skipping any we've already shown (same timestamp

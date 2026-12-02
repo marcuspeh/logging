@@ -23,6 +23,9 @@ type Query struct {
 	Project string
 	LogID   string
 	Level   string
+	// Keyword is a free-text expression matched against the log
+	// message. See keyword.go for the expression syntax.
+	Keyword string
 	From    time.Time
 	To      time.Time
 	Limit   int
@@ -101,6 +104,10 @@ func NewEngine(loader *IndexLoader, logger *slog.Logger, tail ...TailSource) *En
 // dropped from future queries (the writer may not have finished flushing
 // it yet).
 func (e *Engine) Execute(q Query) (Response, error) {
+	matcher, err := compileKeyword(q.Keyword)
+	if err != nil {
+		return Response{Count: 0, Results: []ResultRow{}}, fmt.Errorf("keyword: %w", err)
+	}
 	entries := e.loader.Filter(q)
 	// Not-yet-sealed events live only in the writer's tail buffer, so the
 	// sealed-file index alone would miss the most recent logs.
@@ -115,7 +122,7 @@ func (e *Engine) Execute(q Query) (Response, error) {
 	cursors := make([]cursor, 0, len(entries))
 	skipped := make([]string, 0)
 	for _, ent := range entries {
-		rows, err := scanParquetRows(ent.Path, q)
+		rows, err := scanParquetRows(ent.Path, q, matcher)
 		if err != nil {
 			e.logger.Warn("skipping unreadable parquet file", "path", ent.Path, "err", err)
 			skipped = append(skipped, ent.Path)
@@ -155,14 +162,14 @@ func (e *Engine) Execute(q Query) (Response, error) {
 	var all []model.LogEvent
 	for _, c := range cursors {
 		for _, r := range c.rows {
-			if !rowMatches(r, q) {
+			if !rowMatches(r, q, matcher) {
 				continue
 			}
 			all = append(all, r)
 		}
 	}
 	for _, r := range tailRows {
-		if !rowMatches(r, q) {
+		if !rowMatches(r, q, matcher) {
 			continue
 		}
 		all = append(all, r)
@@ -204,7 +211,7 @@ type cursor struct {
 // file once and prunes row groups using the timestamp column's index
 // statistics, so a narrow time window decodes only the row groups that
 // can contain matches instead of every row in the file.
-func scanParquetRows(path string, q Query) ([]model.LogEvent, error) {
+func scanParquetRows(path string, q Query, matcher *keywordMatcher) ([]model.LogEvent, error) {
 	f, err := os.Open(path)
 	if err != nil {
 		return nil, err
@@ -254,7 +261,7 @@ func scanParquetRows(path string, q Query) ([]model.LogEvent, error) {
 
 	out := make([]model.LogEvent, 0, n)
 	for _, r := range buf[:n] {
-		if rowMatches(r, q) {
+		if rowMatches(r, q, matcher) {
 			out = append(out, r)
 		}
 	}
@@ -303,7 +310,7 @@ func rowGroupOverlaps(g parquetgo.RowGroup, q Query) bool {
 // The index narrows to files that *mention* the project, but a single
 // file can still contain rows for other projects, so Project is re-checked
 // here.
-func rowMatches(r model.LogEvent, q Query) bool {
+func rowMatches(r model.LogEvent, q Query, matcher *keywordMatcher) bool {
 	if q.Project != "" && r.Project != q.Project {
 		return false
 	}
@@ -311,6 +318,9 @@ func rowMatches(r model.LogEvent, q Query) bool {
 		return false
 	}
 	if q.Level != "" && r.Level != q.Level {
+		return false
+	}
+	if matcher != nil && !matcher.match(r.Message) {
 		return false
 	}
 	if !q.From.IsZero() && r.Timestamp.Before(q.From) {

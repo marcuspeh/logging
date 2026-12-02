@@ -151,6 +151,7 @@ export function QueryPage() {
   const projectFilter = searchParams.get("project") ?? "";
   const levelFilter = searchParams.get("level") ?? "";
   const logIdFilter = searchParams.get("logId") ?? "";
+  const keywordFilter = searchParams.get("q") ?? "";
   const fromFilter = searchParams.get("from") ?? "";
   const toFilter = searchParams.get("to") ?? "";
   const expandedId = searchParams.get("expandedId") ?? "";
@@ -192,12 +193,13 @@ export function QueryPage() {
       project: projectFilter || undefined,
       logid: logIdFilter || undefined,
       level: (levelFilter as Level) || undefined,
+      q: keywordFilter || undefined,
       from: fromFilter || undefined,
       to: toFilter || undefined,
     });
     // apply is a stable callback from the hook.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [projectFilter, levelFilter, logIdFilter, fromFilter, toFilter]);
+  }, [projectFilter, levelFilter, logIdFilter, keywordFilter, fromFilter, toFilter]);
 
   // Project suggestions come from the backend's /projects endpoint.
   const projectsQuery = useProjects();
@@ -332,7 +334,7 @@ export function QueryPage() {
           </div>
         </div>
 
-        <div className="grid grid-cols-1 md:grid-cols-4 gap-3">
+        <div className="grid grid-cols-1 md:grid-cols-3 xl:grid-cols-5 gap-3">
           {/* Project filter with suggestions */}
           <div className="relative">
             <Input
@@ -392,9 +394,20 @@ export function QueryPage() {
             ) : null}
           </div>
 
-          {/* Log ID */}
+          {/* Keyword search over the log message */}
           <Input
             icon={<Search className="w-4 h-4" />}
+            placeholder="Search messages..."
+            value={keywordFilter}
+            onChange={(e) => updateParams("q", e.target.value)}
+            showClear
+            onClear={() => updateParams("q", "")}
+            className="font-mono text-sm"
+          />
+
+          {/* Log ID */}
+          <Input
+            icon={<Fingerprint className="w-4 h-4" />}
             placeholder="Search Log ID..."
             value={logIdFilter}
             onChange={(e) => updateParams("logId", e.target.value)}
