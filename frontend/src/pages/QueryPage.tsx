@@ -9,6 +9,7 @@ import {
   FileCode2,
   Fingerprint,
   AlertTriangle,
+  Calendar,
 } from "lucide-react";
 import { Input } from "../components/ui/Input";
 import { Select } from "../components/ui/Select";
@@ -19,9 +20,9 @@ import type { Level, LogRow } from "../api/types";
 import { extractErrorMessage } from "../api/client";
 import { cn } from "../lib/utils";
 
-// Time-range presets the user can pick from. "custom" represents any
-// range that doesn't snap to a preset; the URL then drives the actual
-// `from` / `to` values the user has typed into the pickers.
+// Time-range presets the user can pick from, in minutes. "custom" is the
+// mode where the user types their own from/to; "all" means no time
+// filter at all.
 const TIME_PRESETS: Record<string, number | "custom"> = {
   "15m": 15,
   "1h": 60,
@@ -30,27 +31,14 @@ const TIME_PRESETS: Record<string, number | "custom"> = {
   "72h": 60 * 24 * 3,
   custom: "custom",
 };
-const DEFAULT_TIME_PRESET = "1h";
+const ALL_TIME = "all";
 const DEFAULT_VIEW = 200;
 
-// Try to match a (from, to) pair to one of the presets. If `to` is "now"
-// (within the last minute) and the gap matches a preset, return that
-// preset; otherwise return "custom".
-function presetFromWindow(
-  fromIso: string | undefined,
-  toIso: string | undefined,
-): string {
-  if (!fromIso || !toIso) return DEFAULT_TIME_PRESET;
-  const from = new Date(fromIso).getTime();
-  const to = new Date(toIso).getTime();
-  if (!Number.isFinite(from) || !Number.isFinite(to)) return "custom";
-  const minutes = Math.round((to - from) / 60_000);
-  // Allow a small slack window so "now" doesn't drift out of the preset.
-  for (const [preset, value] of Object.entries(TIME_PRESETS)) {
-    if (value === "custom") continue;
-    if (Math.abs(minutes - value) <= 1) return preset;
-  }
-  return "custom";
+// The preset a restored window maps to. A window that came from the URL
+// is a fixed range — "Last 1 hour" only means "the hour before you
+// picked it" — so it reads back as a custom range.
+function presetForWindow(fromIso: string, toIso: string): string {
+  return fromIso || toIso ? "custom" : ALL_TIME;
 }
 
 function windowFromPreset(preset: string): { from?: string; to?: string } {
@@ -59,6 +47,27 @@ function windowFromPreset(preset: string): { from?: string; to?: string } {
   const to = new Date();
   const from = new Date(to.getTime() - minutes * 60_000);
   return { from: from.toISOString(), to: to.toISOString() };
+}
+
+// RFC3339 (UTC) → the local-time value an <input type="datetime-local">
+// expects. An unparseable value becomes "" so the picker shows blank
+// rather than a nonsense date.
+function isoToLocalInput(iso: string): string {
+  const d = new Date(iso);
+  if (isNaN(d.getTime())) return "";
+  const pad = (n: number) => String(n).padStart(2, "0");
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`;
+}
+
+// The local-time value of an <input type="datetime-local"> → RFC3339
+// (UTC). The datetime-local form has no timezone, so it is read as
+// local time and converted. Returns "" for an empty or partial value —
+// browsers report those while the user is still typing.
+function localInputToIso(value: string): string {
+  if (!value) return "";
+  const d = new Date(value);
+  if (isNaN(d.getTime())) return "";
+  return d.toISOString();
 }
 
 // Composite row identity: logid is not unique across rows (one logid can
@@ -163,8 +172,25 @@ export function QueryPage() {
   const view =
     Number.isFinite(rawView) && rawView > 0 ? rawView : DEFAULT_VIEW;
 
-  // Derive the displayed time preset from the (from, to) window.
-  const timeRange = presetFromWindow(fromFilter, toFilter);
+  // The selected time preset is session state, not URL state. The URL
+  // carries the window (from/to); a window restored from the URL is a
+  // fixed range, so it comes back as "Custom Range..." rather than as
+  // the preset it was picked from.
+  const [timePreset, setTimePreset] = useState(() =>
+    presetForWindow(fromFilter, toFilter),
+  );
+
+  // The window we last wrote ourselves. A window that no longer matches
+  // it came from the URL (back/forward navigation), so the preset is
+  // re-derived from the restored range.
+  const writtenWindow = useRef(`${fromFilter}|${toFilter}`);
+
+  useEffect(() => {
+    const current = `${fromFilter}|${toFilter}`;
+    if (current === writtenWindow.current) return;
+    writtenWindow.current = current;
+    setTimePreset(presetForWindow(fromFilter, toFilter));
+  }, [fromFilter, toFilter]);
 
   const updateParams = (key: string, value: string) => {
     const next = new URLSearchParams(searchParams);
@@ -288,22 +314,29 @@ export function QueryPage() {
     if (displayedRows.length >= displayLimit) setViewLoading(false);
   }, [displayedRows.length, displayLimit, viewLoading]);
 
-  const onChangeTimePreset = (next: string) => {
+  // Write the window to the URL and keep the "last window we wrote"
+  // marker in sync, so a change we caused isn't mistaken for
+  // back/forward navigation.
+  const writeWindow = (from: string, to: string) => {
     const sp = new URLSearchParams(searchParams);
-    if (next === "custom") {
-      // Custom range — drop any preset-derived from/to so the user can
-      // type their own window. We don't currently expose from/to inputs
-      // in the UI; treat "custom" as "no window" (i.e. server defaults).
-      sp.delete("from");
-      sp.delete("to");
-    } else {
-      const { from, to } = windowFromPreset(next);
-      if (from) sp.set("from", from);
-      else sp.delete("from");
-      if (to) sp.set("to", to);
-      else sp.delete("to");
-    }
+    if (from) sp.set("from", from);
+    else sp.delete("from");
+    if (to) sp.set("to", to);
+    else sp.delete("to");
+    writtenWindow.current = `${from}|${to}`;
     setSearchParams(sp, { replace: true });
+  };
+
+  const onChangeTimePreset = (next: string) => {
+    if (next === ALL_TIME) {
+      writeWindow("", "");
+    } else if (next !== "custom") {
+      const { from, to } = windowFromPreset(next);
+      writeWindow(from ?? "", to ?? "");
+    }
+    // For "custom" the current window is kept, so the pickers open on
+    // the range already in effect and the user adjusts from there.
+    setTimePreset(next);
   };
 
   return (
@@ -432,9 +465,10 @@ export function QueryPage() {
 
           {/* Time range */}
           <Select
-            value={timeRange}
+            value={timePreset}
             onChange={(e) => onChangeTimePreset(e.target.value)}
             options={[
+              { label: "All time", value: ALL_TIME },
               { label: "Last 15 minutes", value: "15m" },
               { label: "Last 1 hour", value: "1h" },
               { label: "Last 6 hours", value: "6h" },
@@ -444,6 +478,51 @@ export function QueryPage() {
             ]}
           />
         </div>
+
+        {/* Custom range pickers — only while "Custom Range..." is selected */}
+        {timePreset === "custom" ? (
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+            <label className="flex flex-col gap-1">
+              <span className="text-[10px] uppercase tracking-wider font-bold text-slate-400">
+                From
+              </span>
+              <Input
+                type="datetime-local"
+                icon={<Calendar className="w-4 h-4" />}
+                value={isoToLocalInput(fromFilter)}
+                onChange={(e) => {
+                  const iso = localInputToIso(e.target.value);
+                  // Ignore an incomplete value — the browser reports one
+                  // while the user is still typing, and writing it to
+                  // the URL would clear the bound out from under them.
+                  if (iso) writeWindow(iso, toFilter);
+                }}
+                showClear
+                onClear={() => writeWindow("", toFilter)}
+                className="font-mono text-sm"
+                aria-label="From"
+              />
+            </label>
+            <label className="flex flex-col gap-1">
+              <span className="text-[10px] uppercase tracking-wider font-bold text-slate-400">
+                To
+              </span>
+              <Input
+                type="datetime-local"
+                icon={<Calendar className="w-4 h-4" />}
+                value={isoToLocalInput(toFilter)}
+                onChange={(e) => {
+                  const iso = localInputToIso(e.target.value);
+                  if (iso) writeWindow(fromFilter, iso);
+                }}
+                showClear
+                onClear={() => writeWindow(fromFilter, "")}
+                className="font-mono text-sm"
+                aria-label="To"
+              />
+            </label>
+          </div>
+        ) : null}
       </div>
 
       {/* Body */}
