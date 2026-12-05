@@ -15,7 +15,10 @@ from .client import (
     current_log_id,
     log_id_var,
     new_log_id,
+    truncate_message,
     LOG_ID_KEY,
+    MAX_MESSAGE_CHARS,
+    TRUNCATION_SUFFIX,
 )
 from .producer import Producer, ConfluentProducer
 from .handler import LoggingHandler
@@ -26,10 +29,13 @@ __all__ = [
     "Level",
     "LOG_ID_KEY",
     "LoggingHandler",
+    "MAX_MESSAGE_CHARS",
     "ParseLevel",
     "Producer",
     "Stats",
+    "TRUNCATION_SUFFIX",
     "current_log_id",
     "log_id_var",
     "new_log_id",
+    "truncate_message",
 ]

@@ -21,6 +21,15 @@ import (
 // Use WithLogID to attach one.
 const LogIDKey = "log_id"
 
+// MaxMessageChars is the maximum length of a log message body, in
+// characters (runes, not bytes). Longer messages are truncated to fit and
+// get a TruncationSuffix appended so readers can tell they were cut.
+const MaxMessageChars = 4096
+
+// TruncationSuffix is appended to messages that exceeded MaxMessageChars.
+// It counts toward the limit.
+const TruncationSuffix = "... [truncated]"
+
 // WithLogID returns ctx carrying the given correlation id. The SDK pulls
 // this value out of ctx on every send.
 func WithLogID(ctx context.Context, id string) context.Context {
@@ -137,20 +146,26 @@ func (c *Client) Log(ctx context.Context, level Level, message string, args ...a
 		return nil
 	}
 
-	payload, err := encodeEvent(event{
-		Timestamp: time.Now().UTC(),
-		Project:   c.project,
-		LogID:     logidFromCtx(ctx),
-		Level:     level.String(),
-		Message:   formatMessage(message, args),
-		Caller:    c.resolveCaller(),
-	})
+	payload, err := encodeEvent(c.buildEvent(ctx, level, message, args))
 	if err != nil {
 		fmt.Printf("loggingsdk: encode: %v\n", err)
 		return fmt.Errorf("loggingsdk: encode: %w", err)
 	}
 
 	return c.publish(ctx, "logs", []byte(c.project), payload)
+}
+
+// buildEvent assembles the wire event for one log call. The message body is
+// truncated to MaxMessageChars.
+func (c *Client) buildEvent(ctx context.Context, level Level, message string, args []any) event {
+	return event{
+		Timestamp: time.Now().UTC(),
+		Project:   c.project,
+		LogID:     logidFromCtx(ctx),
+		Level:     level.String(),
+		Message:   truncateMessage(formatMessage(message, args)),
+		Caller:    c.resolveCaller(),
+	}
 }
 
 // resolveCaller returns the "file.go:LINE" of the user's call to
@@ -268,6 +283,18 @@ func formatMessage(format string, args []any) string {
 		return format
 	}
 	return fmt.Sprintf(format, args...)
+}
+
+// truncateMessage cuts msg down to MaxMessageChars characters, appending
+// TruncationSuffix when it had to cut. Truncation happens on rune
+// boundaries so multi-byte UTF-8 characters are never split.
+func truncateMessage(msg string) string {
+	runes := []rune(msg)
+	if len(runes) <= MaxMessageChars {
+		return msg
+	}
+	keep := MaxMessageChars - len([]rune(TruncationSuffix))
+	return string(runes[:keep]) + TruncationSuffix
 }
 
 type event struct {

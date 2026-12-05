@@ -17,6 +17,31 @@ from .producer import Producer, ConfluentProducer, drain
 LOG_ID_KEY = "log_id"
 """Context key name for the correlation id. Matches the Go SDK constant."""
 
+MAX_MESSAGE_CHARS = 4096
+"""Maximum length of a log message body, in characters.
+
+Longer messages are truncated to fit and get :data:`TRUNCATION_SUFFIX`
+appended so readers can tell they were cut.
+"""
+
+TRUNCATION_SUFFIX = "... [truncated]"
+"""Appended to messages that exceeded :data:`MAX_MESSAGE_CHARS`.
+
+Counts toward the limit.
+"""
+
+
+def truncate_message(message: str) -> str:
+    """Cut ``message`` down to :data:`MAX_MESSAGE_CHARS` characters.
+
+    Appends :data:`TRUNCATION_SUFFIX` when it had to cut.
+    """
+    if len(message) <= MAX_MESSAGE_CHARS:
+        return message
+    keep = MAX_MESSAGE_CHARS - len(TRUNCATION_SUFFIX)
+    return message[:keep] + TRUNCATION_SUFFIX
+
+
 log_id_var: contextvars.ContextVar = contextvars.ContextVar(
     LOG_ID_KEY, default=None
 )
@@ -190,6 +215,7 @@ class Client:
                 message = message % args
             except Exception:  # pragma: no cover - malformed format
                 pass
+        message = truncate_message(message)
         ev: dict[str, Any] = {
             "timestamp": datetime.now(timezone.utc).isoformat(),
             "project": self._project,

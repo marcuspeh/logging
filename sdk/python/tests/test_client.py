@@ -12,10 +12,13 @@ from loggingsdk import (
     Client,
     Level,
     LoggingHandler,
+    MAX_MESSAGE_CHARS,
     ParseLevel,
+    TRUNCATION_SUFFIX,
     current_log_id,
     log_id_var,
     new_log_id,
+    truncate_message,
 )
 
 
@@ -181,6 +184,45 @@ def test_format_args_failure_falls_back_to_template(fake: FakeProducer):
     body = json.loads(fake.messages[0][2])
     # When % substitution fails we keep the raw template.
     assert body["message"] == "count=%d"
+
+
+# ---- Message truncation ---------------------------------------------------
+
+
+def test_truncate_message_keeps_short_messages():
+    assert truncate_message("hello") == "hello"
+
+
+def test_truncate_message_keeps_exact_length():
+    msg = "a" * MAX_MESSAGE_CHARS
+    assert truncate_message(msg) == msg
+
+
+def test_truncate_message_cuts_and_marks():
+    got = truncate_message("a" * (MAX_MESSAGE_CHARS + 100))
+    assert len(got) == MAX_MESSAGE_CHARS
+    assert got.endswith(TRUNCATION_SUFFIX)
+
+
+def test_truncate_message_preserves_multibyte():
+    got = truncate_message("é" * (MAX_MESSAGE_CHARS + 100))
+    assert len(got) == MAX_MESSAGE_CHARS
+    assert got.endswith(TRUNCATION_SUFFIX)
+
+
+def test_log_truncates_long_message(fake: FakeProducer):
+    c = Client("k:9092", "p", producer=fake)
+    c.info("a" * (MAX_MESSAGE_CHARS + 100))
+    body = json.loads(fake.messages[0][2])
+    assert len(body["message"]) == MAX_MESSAGE_CHARS
+    assert body["message"].endswith(TRUNCATION_SUFFIX)
+
+
+def test_log_truncates_after_args_expansion(fake: FakeProducer):
+    c = Client("k:9092", "p", producer=fake)
+    c.info("%s", "b" * (MAX_MESSAGE_CHARS + 100))
+    body = json.loads(fake.messages[0][2])
+    assert len(body["message"]) == MAX_MESSAGE_CHARS
 
 
 def test_send_failure_increments_failed(fake: FakeProducer):

@@ -62,6 +62,22 @@ def handle_request() -> None:
 `project` is used as the Kafka message key so all events for one
 project land on the same partition.
 
+## Message length
+
+Message bodies are truncated to `loggingsdk.MAX_MESSAGE_CHARS` (4096)
+characters, counted in code points so multi-byte UTF-8 is never split.
+The truncated body gets `loggingsdk.TRUNCATION_SUFFIX`
+(`"... [truncated]"`) appended, and the suffix counts toward the limit
+— so the stored message is always 4096 characters or fewer.
+
+Truncation happens after `%`-format expansion, so a format string that
+expands past the limit is cut too:
+
+```python
+client.info("payload=%s", "x" * 10000)
+# stored message: 4096 chars, ending in "... [truncated]"
+```
+
 ## Options
 
 | Argument | Default | Purpose |

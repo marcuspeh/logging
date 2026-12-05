@@ -7,6 +7,7 @@ import (
 	"strings"
 	"testing"
 	"time"
+	"unicode/utf8"
 )
 
 func ctxWithLogID(id string) context.Context {
@@ -156,6 +157,57 @@ func TestWithLogID(t *testing.T) {
 	ctx := WithLogID(context.Background(), "abc")
 	if got := ctx.Value(LogIDKey); got != "abc" {
 		t.Errorf("ctx.Value = %v, want abc", got)
+	}
+}
+
+func TestTruncateMessage(t *testing.T) {
+	if got := truncateMessage("hello"); got != "hello" {
+		t.Errorf("short message = %q, want %q", got, "hello")
+	}
+
+	exact := strings.Repeat("a", MaxMessageChars)
+	if got := truncateMessage(exact); got != exact {
+		t.Errorf("exact-length message was modified")
+	}
+
+	long := strings.Repeat("a", MaxMessageChars+100)
+	got := truncateMessage(long)
+	if n := utf8.RuneCountInString(got); n != MaxMessageChars {
+		t.Errorf("truncated length = %d runes, want %d", n, MaxMessageChars)
+	}
+	if !strings.HasSuffix(got, TruncationSuffix) {
+		t.Errorf("truncated message missing suffix: %q", got)
+	}
+
+	// Multi-byte characters are cut on rune boundaries, never mid-sequence.
+	emoji := strings.Repeat("é", MaxMessageChars+100)
+	got = truncateMessage(emoji)
+	if !utf8.ValidString(got) {
+		t.Error("truncation produced invalid UTF-8")
+	}
+	if n := utf8.RuneCountInString(got); n != MaxMessageChars {
+		t.Errorf("emoji truncated length = %d runes, want %d", n, MaxMessageChars)
+	}
+}
+
+func TestBuildEventTruncatesMessage(t *testing.T) {
+	c, _ := New("k:9092", "billing")
+	defer c.Close()
+
+	long := strings.Repeat("a", MaxMessageChars+100)
+	ev := c.buildEvent(ctxWithLogID("x"), LevelInfo, long, nil)
+	if n := utf8.RuneCountInString(ev.Message); n != MaxMessageChars {
+		t.Errorf("event message = %d runes, want %d", n, MaxMessageChars)
+	}
+	if !strings.HasSuffix(ev.Message, TruncationSuffix) {
+		t.Errorf("event message missing suffix")
+	}
+
+	// Truncation happens after args expansion, so an expanding format
+	// string is cut too.
+	ev = c.buildEvent(ctxWithLogID("x"), LevelInfo, "%s", []any{strings.Repeat("b", MaxMessageChars+100)})
+	if n := utf8.RuneCountInString(ev.Message); n != MaxMessageChars {
+		t.Errorf("expanded event message = %d runes, want %d", n, MaxMessageChars)
 	}
 }
 

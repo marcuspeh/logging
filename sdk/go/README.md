@@ -77,6 +77,22 @@ The format string is passed to `fmt.Sprintf`, so use `%.2f`, `%v`, etc.
 just like `log.Printf`. If you don't need formatting, pass a plain
 string with no args.
 
+## Message length
+
+Message bodies are truncated to `loggingsdk.MaxMessageChars` (4096)
+characters, counted in runes so multi-byte UTF-8 is never split. The
+truncated body gets `loggingsdk.TruncationSuffix` (`"... [truncated]"`)
+appended, and the suffix counts toward the limit — so the stored
+message is always 4096 characters or fewer.
+
+Truncation happens after format expansion, so a format string that
+expands past the limit is cut too:
+
+```go
+_ = log.Info(ctx, "payload=%s", strings.Repeat("x", 10000))
+// stored message: 4096 chars, ending in "... [truncated]"
+```
+
 ## Options
 
 | Option | Default | Purpose |
