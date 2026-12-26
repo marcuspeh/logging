@@ -7,6 +7,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/segmentio/kafka-go"
+
 	"github.com/marcuspeh/logging-backend/internal/model"
 )
 
@@ -145,10 +147,63 @@ func TestStatsZero(t *testing.T) {
 
 type fakeSink struct {
 	written int
+	durable uint64
 }
 
-func (f fakeSink) Write(ev model.LogEvent) error {
+func (f *fakeSink) Write(ev model.LogEvent) error {
 	f.written++
 	_ = ev
 	return nil
+}
+
+func (f *fakeSink) WrittenSeq() uint64 { return uint64(f.written) }
+func (f *fakeSink) DurableSeq() uint64 { return f.durable }
+func (f *fakeSink) Seal() error {
+	f.durable = uint64(f.written)
+	return nil
+}
+
+func TestCommitTrackerReleasesOnlyDurablePrefix(t *testing.T) {
+	tr := newCommitTracker()
+	tr.add(kafka.Message{Partition: 0, Offset: 0}, 1)
+	tr.add(kafka.Message{Partition: 1, Offset: 0}, 2)
+	tr.add(kafka.Message{Partition: 0, Offset: 1}, 3)
+
+	if got := tr.takeDurable(0); len(got) != 0 {
+		t.Fatalf("takeDurable(0) = %v, want none", got)
+	}
+	got := tr.takeDurable(2)
+	if len(got) != 2 {
+		t.Fatalf("takeDurable(2) returned %d messages, want 2", len(got))
+	}
+	byPart := map[int]kafka.Message{}
+	for _, m := range got {
+		byPart[m.Partition] = m
+	}
+	if byPart[0].Offset != 0 || byPart[1].Offset != 0 {
+		t.Errorf("unexpected committed offsets: %+v", byPart)
+	}
+	got = tr.takeDurable(3)
+	if len(got) != 1 || got[0].Partition != 0 || got[0].Offset != 1 {
+		t.Errorf("takeDurable(3) = %+v, want partition 0 offset 1", got)
+	}
+}
+
+func TestCommitTrackerHoldsPoisonBehindUnsealedEvent(t *testing.T) {
+	tr := newCommitTracker()
+	tr.add(kafka.Message{Partition: 0, Offset: 0}, 1) // valid, unsealed
+	tr.add(kafka.Message{Partition: 0, Offset: 1}, 0) // poison pill
+	tr.add(kafka.Message{Partition: 0, Offset: 2}, 2) // valid, unsealed
+
+	if got := tr.takeDurable(0); len(got) != 0 {
+		t.Fatalf("takeDurable(0) = %+v, want none (poison must wait for offset 0)", got)
+	}
+	got := tr.takeDurable(1)
+	if len(got) != 1 || got[0].Offset != 1 {
+		t.Fatalf("takeDurable(1) = %+v, want offset 1 (commits 0 and poison 1)", got)
+	}
+	got = tr.takeDurable(2)
+	if len(got) != 1 || got[0].Offset != 2 {
+		t.Fatalf("takeDurable(2) = %+v, want offset 2", got)
+	}
 }

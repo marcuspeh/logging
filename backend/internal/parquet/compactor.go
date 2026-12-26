@@ -2,10 +2,11 @@ package parquet
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
-	"sort"
 	"strconv"
 	"strings"
 	"time"
@@ -130,11 +131,14 @@ func (c *Compactor) Compact(activeFn func() string, rotateBytes int64) (CompactR
 			return nil
 		}
 		for _, src := range batch {
-			if err := os.Remove(src.path); err != nil && !os.IsNotExist(err) {
-				return fmt.Errorf("parquet: compact: remove %s: %w", src.path, err)
-			}
+			// Remove the sidecar first: an index reload that lands between
+			// the two removals then simply stops referencing the source,
+			// instead of flagging a missing parquet file as unreadable.
 			if err := os.Remove(src.path + idxSuffix); err != nil && !os.IsNotExist(err) {
 				return fmt.Errorf("parquet: compact: remove %s: %w", src.path+idxSuffix, err)
+			}
+			if err := os.Remove(src.path); err != nil && !os.IsNotExist(err) {
+				return fmt.Errorf("parquet: compact: remove %s: %w", src.path, err)
 			}
 			res.BytesFreed += src.size
 			res.SourceFiles = append(res.SourceFiles, src.base)
@@ -213,11 +217,11 @@ func (c *Compactor) Compact(activeFn func() string, rotateBytes int64) (CompactR
 	return res, nil
 }
 
-// mergeBatch reads rows from every source file, writes them into a new
-// compacted Parquet file with its sidecar index, and returns whether a
-// merged file was produced plus the row count. Returns (false, 0, nil)
-// when a single-file batch wouldn't benefit from rewriting (size
-// already equals what we'd produce).
+// mergeBatch streams rows from every source file into a new compacted
+// Parquet file with its sidecar index and returns whether a merged file
+// was produced plus the row count. Rows are copied in bounded chunks
+// rather than loaded all at once. Returns (false, 0, nil) when a
+// single-file batch wouldn't benefit from rewriting.
 func (c *Compactor) mergeBatch(batch []compactCandidate) (bool, int64, error) {
 	if len(batch) == 0 {
 		return false, 0, nil
@@ -226,50 +230,9 @@ func (c *Compactor) mergeBatch(batch []compactCandidate) (bool, int64, error) {
 		return false, 0, nil
 	}
 
-	rows := make([]model.LogEvent, 0, 1024)
 	minTs := time.Time{}
 	maxTs := time.Time{}
 	projects := make(map[string]struct{})
-
-	for _, src := range batch {
-		f, err := os.Open(src.path)
-		if err != nil {
-			return false, 0, fmt.Errorf("parquet: compact: open %s: %w", src.path, err)
-		}
-		st, err := f.Stat()
-		if err != nil {
-			f.Close()
-			return false, 0, fmt.Errorf("parquet: compact: stat %s: %w", src.path, err)
-		}
-		rs, err := parquet.Read[model.LogEvent](f, st.Size())
-		if err != nil {
-			f.Close()
-			return false, 0, fmt.Errorf("parquet: compact: read %s: %w", src.path, err)
-		}
-		f.Close()
-
-		for i := range rs {
-			ev := rs[i]
-			if minTs.IsZero() || ev.Timestamp.Before(minTs) {
-				minTs = ev.Timestamp
-			}
-			if ev.Timestamp.After(maxTs) {
-				maxTs = ev.Timestamp
-			}
-			if ev.Project != "" {
-				projects[ev.Project] = struct{}{}
-			}
-			rows = append(rows, ev)
-		}
-	}
-
-	if len(rows) == 0 {
-		return false, 0, nil
-	}
-
-	sort.SliceStable(rows, func(i, j int) bool {
-		return rows[i].Timestamp.Before(rows[j].Timestamp)
-	})
 
 	now := time.Now().UTC()
 	seq := nextCompactSeq(c.dir, now.Unix())
@@ -281,24 +244,49 @@ func (c *Compactor) mergeBatch(batch []compactCandidate) (bool, int64, error) {
 	if err != nil {
 		return false, 0, fmt.Errorf("parquet: compact: create %s: %w", tmpPath, err)
 	}
+	removeTmp := func() {
+		out.Close()
+		os.Remove(tmpPath)
+	}
 
 	pw := parquet.NewGenericWriter[model.LogEvent](out,
 		parquet.Compression(&parquet.Snappy),
 		parquet.MaxRowsPerRowGroup(64*1024),
 	)
-	if _, err := pw.Write(rows); err != nil {
-		out.Close()
-		os.Remove(tmpPath)
-		return false, 0, fmt.Errorf("parquet: compact: write rows: %w", err)
+	buf := make([]model.LogEvent, 4096)
+	var total int64
+	observe := func(ev model.LogEvent) {
+		if minTs.IsZero() || ev.Timestamp.Before(minTs) {
+			minTs = ev.Timestamp
+		}
+		if ev.Timestamp.After(maxTs) {
+			maxTs = ev.Timestamp
+		}
+		if ev.Project != "" {
+			projects[ev.Project] = struct{}{}
+		}
+	}
+	for _, src := range batch {
+		n, err := streamMergeSource(pw, src.path, buf, observe)
+		if err != nil {
+			pw.Close()
+			removeTmp()
+			return false, 0, err
+		}
+		total += n
+	}
+
+	if total == 0 {
+		pw.Close()
+		removeTmp()
+		return false, 0, nil
 	}
 	if err := pw.Close(); err != nil {
-		out.Close()
-		os.Remove(tmpPath)
+		removeTmp()
 		return false, 0, fmt.Errorf("parquet: compact: close writer: %w", err)
 	}
 	if err := out.Sync(); err != nil {
-		out.Close()
-		os.Remove(tmpPath)
+		removeTmp()
 		return false, 0, fmt.Errorf("parquet: compact: fsync: %w", err)
 	}
 	if err := out.Close(); err != nil {
@@ -318,14 +306,59 @@ func (c *Compactor) mergeBatch(batch []compactCandidate) (bool, int64, error) {
 		File:      outName,
 		Started:   minTs,
 		Ended:     maxTs,
-		RowCount:  int64(len(rows)),
+		RowCount:  total,
 		Projects:  sortedKeys(projects),
 		SizeBytes: st.Size(),
 	}
 	if err := writeIndex(outPath, idx); err != nil {
 		return false, 0, err
 	}
-	return true, int64(len(rows)), nil
+	return true, total, nil
+}
+
+// streamMergeSource copies every row of path into dst in bounded chunks,
+// invoking observe for each row. It returns the number of rows copied.
+func streamMergeSource(dst *parquet.GenericWriter[model.LogEvent], path string, buf []model.LogEvent, observe func(model.LogEvent)) (int64, error) {
+	f, err := os.Open(path)
+	if err != nil {
+		return 0, fmt.Errorf("parquet: compact: open %s: %w", path, err)
+	}
+	defer f.Close()
+	st, err := f.Stat()
+	if err != nil {
+		return 0, fmt.Errorf("parquet: compact: stat %s: %w", path, err)
+	}
+	pf, err := parquet.OpenFile(f, st.Size())
+	if err != nil {
+		return 0, fmt.Errorf("parquet: compact: open parquet %s: %w", path, err)
+	}
+	rr := parquet.NewGenericRowGroupReader[model.LogEvent](parquet.MultiRowGroup(pf.RowGroups()...))
+	defer rr.Close()
+
+	var total int64
+	for {
+		n, rerr := rr.Read(buf)
+		if n > 0 {
+			chunk := buf[:n]
+			if _, err := dst.Write(chunk); err != nil {
+				return 0, fmt.Errorf("parquet: compact: write rows from %s: %w", path, err)
+			}
+			for i := range chunk {
+				observe(chunk[i])
+			}
+			total += int64(n)
+		}
+		if rerr != nil {
+			if errors.Is(rerr, io.EOF) {
+				break
+			}
+			return 0, fmt.Errorf("parquet: compact: read %s: %w", path, rerr)
+		}
+		if n == 0 {
+			break
+		}
+	}
+	return total, nil
 }
 
 // nextCompactSeq scans dir for the highest sequence suffix used by

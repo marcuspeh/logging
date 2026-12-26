@@ -15,6 +15,8 @@ import (
 	"testing"
 	"time"
 
+	parquetgo "github.com/parquet-go/parquet-go"
+
 	"github.com/marcuspeh/logging-backend/internal/model"
 	"github.com/marcuspeh/logging-backend/internal/parquet"
 )
@@ -596,6 +598,180 @@ func TestRunGracefulShutdown(t *testing.T) {
 		}
 	case <-time.After(2 * time.Second):
 		t.Fatal("Run did not return after cancel")
+	}
+}
+
+// TestRowGroupOverlapsChecksAllPages writes one row group spanning
+// multiple timestamp pages and verifies pruning uses the bounds across
+// every page, not just page 0. Regression for time-bounded queries
+// silently dropping rows on page 1+.
+func TestRowGroupOverlapsChecksAllPages(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "pages.parquet")
+	f, err := os.Create(path)
+	if err != nil {
+		t.Fatalf("Create: %v", err)
+	}
+	pw := parquetgo.NewGenericWriter[model.LogEvent](f,
+		parquetgo.PageBufferSize(64),
+		parquetgo.MaxRowsPerRowGroup(1<<20),
+	)
+	base := time.Date(2026, 9, 6, 12, 0, 0, 0, time.UTC)
+	rows := make([]model.LogEvent, 400)
+	for i := range rows {
+		ts := base.Add(time.Duration(i) * time.Minute)
+		if i >= 200 {
+			ts = base.Add(10*time.Hour + time.Duration(i)*time.Minute)
+		}
+		rows[i] = makeEvent(ts, "p", "l", "INFO", "m")
+	}
+	if _, err := pw.Write(rows); err != nil {
+		t.Fatalf("Write: %v", err)
+	}
+	if err := pw.Close(); err != nil {
+		t.Fatalf("Close: %v", err)
+	}
+	if err := f.Close(); err != nil {
+		t.Fatalf("file Close: %v", err)
+	}
+
+	rf, err := os.Open(path)
+	if err != nil {
+		t.Fatalf("Open: %v", err)
+	}
+	defer rf.Close()
+	st, err := rf.Stat()
+	if err != nil {
+		t.Fatalf("Stat: %v", err)
+	}
+	pf, err := parquetgo.OpenFile(rf, st.Size())
+	if err != nil {
+		t.Fatalf("parquet OpenFile: %v", err)
+	}
+	groups := pf.RowGroups()
+	if len(groups) != 1 {
+		t.Fatalf("row groups = %d, want 1", len(groups))
+	}
+	ci, err := groups[0].ColumnChunks()[0].ColumnIndex()
+	if err != nil || ci == nil || ci.NumPages() <= 1 {
+		t.Fatalf("expected multi-page timestamp column index, got ci=%v err=%v", ci, err)
+	}
+
+	// Window lies after page 0's last timestamp (base+199m) but within
+	// page 1's timestamps, so the row group must not be pruned.
+	q := Query{From: base.Add(11 * time.Hour)}
+	if !rowGroupOverlaps(groups[0], q) {
+		t.Errorf("rowGroupOverlaps pruned a row group whose later pages overlap %v", q.From)
+	}
+	// A window entirely before the group still prunes it.
+	q = Query{To: base.Add(-time.Hour)}
+	if rowGroupOverlaps(groups[0], q) {
+		t.Errorf("rowGroupOverlaps kept a row group entirely after the query window")
+	}
+}
+
+func TestRowCollectorBoundsMemoryAndOrdersPage(t *testing.T) {
+	base := time.Date(2026, 9, 6, 12, 0, 0, 0, time.UTC)
+	for _, order := range []Order{OrderAsc, OrderDesc} {
+		t.Run(order.String(), func(t *testing.T) {
+			const total = 100
+			c := newRowCollector(order, 3)
+			for i := 0; i < total; i++ {
+				c.add(makeEvent(base.Add(time.Duration(i)*time.Second), "p", "l", "INFO", "m"))
+			}
+			if c.count != total {
+				t.Fatalf("count = %d, want %d", c.count, total)
+			}
+			if len(c.rows) != 3 {
+				t.Fatalf("retained rows = %d, want 3", len(c.rows))
+			}
+			page := c.page(0, 3)
+			if len(page) != 3 {
+				t.Fatalf("page length = %d, want 3", len(page))
+			}
+			if order == OrderAsc {
+				if !page[0].Timestamp.Equal(base) || !page[2].Timestamp.Equal(base.Add(2*time.Second)) {
+					t.Errorf("asc page timestamps wrong: %v..%v", page[0].Timestamp, page[2].Timestamp)
+				}
+			} else {
+				want0 := base.Add((total - 1) * time.Second)
+				want2 := base.Add((total - 3) * time.Second)
+				if !page[0].Timestamp.Equal(want0) || !page[2].Timestamp.Equal(want2) {
+					t.Errorf("desc page timestamps wrong: %v..%v, want %v..%v",
+						page[0].Timestamp, page[2].Timestamp, want0, want2)
+				}
+			}
+		})
+	}
+}
+
+func TestQueryLargeResultStreamsAllRows(t *testing.T) {
+	dir := t.TempDir()
+	base := time.Date(2026, 9, 6, 12, 0, 0, 0, time.UTC)
+	const n = 5000
+	events := make([]model.LogEvent, n)
+	for i := range events {
+		events[i] = makeEvent(base.Add(time.Duration(i)*time.Second), "p", "l", "INFO", "m")
+	}
+	writeFixture(t, dir, events, 1<<20)
+
+	loader, _ := NewIndexLoader(dir, nil)
+	engine := NewEngine(loader, nil)
+	resp, err := engine.Execute(Query{Project: "p", Limit: 10})
+	if err != nil {
+		t.Fatalf("Execute: %v", err)
+	}
+	if resp.Count != n {
+		t.Errorf("count = %d, want %d", resp.Count, n)
+	}
+	if len(resp.Results) != 10 {
+		t.Errorf("results = %d, want 10", len(resp.Results))
+	}
+	if !resp.Results[0].Timestamp.Equal(base.Add((n - 1) * time.Second)) {
+		t.Errorf("first result timestamp = %v, want newest", resp.Results[0].Timestamp)
+	}
+}
+
+// TestQueryRetriesAfterCompactionDeletesSource simulates a compaction
+// that replaced two indexed source files with one merged file while the
+// engine held the old index snapshot. The query must reload and return
+// all rows instead of losing the deleted sources.
+func TestQueryRetriesAfterCompactionDeletesSource(t *testing.T) {
+	dir := t.TempDir()
+	base := time.Date(2026, 9, 6, 12, 0, 0, 0, time.UTC)
+	ev1 := makeEvent(base, "p", "l", "INFO", "one")
+	ev2 := makeEvent(base.Add(time.Minute), "p", "l", "INFO", "two")
+	ev3 := makeEvent(base.Add(2*time.Minute), "p", "l", "INFO", "three")
+	writeFixture(t, dir, []model.LogEvent{ev1}, 1<<20)
+	writeFixture(t, dir, []model.LogEvent{ev2}, 1<<20)
+
+	loader, err := NewIndexLoader(dir, nil)
+	if err != nil {
+		t.Fatalf("NewIndexLoader: %v", err)
+	}
+	oldEntries := loader.Entries()
+	if len(oldEntries) != 2 {
+		t.Fatalf("entries = %d, want 2", len(oldEntries))
+	}
+
+	// Merged replacement file containing all three rows.
+	writeFixture(t, dir, []model.LogEvent{ev1, ev2, ev3}, 1<<20)
+	// Remove the source files + sidecars the old snapshot references.
+	for _, ent := range oldEntries {
+		for _, p := range []string{ent.Path, ent.Path + ".idx.json"} {
+			if err := os.Remove(p); err != nil && !os.IsNotExist(err) {
+				t.Fatalf("remove %s: %v", p, err)
+			}
+		}
+	}
+
+	engine := NewEngine(loader, nil)
+	resp, err := engine.Execute(Query{Project: "p"})
+	if err != nil {
+		t.Fatalf("Execute: %v", err)
+	}
+	if resp.Count != 3 {
+		t.Errorf("count = %d, want 3 after retry over merged file", resp.Count)
 	}
 }
 

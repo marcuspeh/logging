@@ -9,6 +9,8 @@ import (
 	"testing"
 	"time"
 
+	parquetgo "github.com/parquet-go/parquet-go"
+
 	"github.com/marcuspeh/logging-backend/internal/model"
 )
 
@@ -123,6 +125,23 @@ func TestCompactMergesSmallFiles(t *testing.T) {
 	}
 	if len(idx.Projects) != 1 || idx.Projects[0] != "p" {
 		t.Errorf("merged index projects = %v, want [p]", idx.Projects)
+	}
+
+	mf, err := os.Open(cFiles[0])
+	if err != nil {
+		t.Fatalf("open merged file: %v", err)
+	}
+	defer mf.Close()
+	mst, err := mf.Stat()
+	if err != nil {
+		t.Fatalf("stat merged file: %v", err)
+	}
+	mergedRows, err := parquetgo.Read[model.LogEvent](mf, mst.Size())
+	if err != nil {
+		t.Fatalf("read merged file: %v", err)
+	}
+	if len(mergedRows) != 3 {
+		t.Errorf("merged parquet rows = %d, want 3", len(mergedRows))
 	}
 
 	if _, err := os.Stat(filepath.Join(dir, active)); err != nil {

@@ -211,6 +211,85 @@ func TestFlushAcknowledgesRowsWithoutRotating(t *testing.T) {
 	}
 }
 
+// TestDurableSeqAdvancesOnSeal verifies the writer exposes which events
+// have actually been sealed to disk so the consumer can hold Kafka
+// offsets back until durability is real.
+func TestDurableSeqAdvancesOnSeal(t *testing.T) {
+	dir := t.TempDir()
+	w, err := New(dir, testOpts(1<<20, 0))
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+	ts := time.Date(2026, 9, 29, 12, 0, 0, 0, time.UTC)
+	for i := 0; i < 2; i++ {
+		if err := w.Write(model.LogEvent{
+			Timestamp: ts.Add(time.Duration(i) * time.Second),
+			Project:   "p", LogID: "l", Level: "INFO", Message: "m",
+		}); err != nil {
+			t.Fatalf("Write %d: %v", i, err)
+		}
+	}
+	if got := w.WrittenSeq(); got != 2 {
+		t.Fatalf("WrittenSeq = %d, want 2", got)
+	}
+	if got := w.DurableSeq(); got != 0 {
+		t.Fatalf("DurableSeq before seal = %d, want 0", got)
+	}
+	if err := w.Rotate(); err != nil {
+		t.Fatalf("Rotate: %v", err)
+	}
+	if got := w.DurableSeq(); got != 2 {
+		t.Fatalf("DurableSeq after Rotate = %d, want 2", got)
+	}
+	if err := w.Write(model.LogEvent{
+		Timestamp: ts.Add(2 * time.Second),
+		Project:   "p", LogID: "l", Level: "INFO", Message: "m",
+	}); err != nil {
+		t.Fatalf("Write 3: %v", err)
+	}
+	if got := w.DurableSeq(); got != 2 {
+		t.Fatalf("DurableSeq with buffered row = %d, want 2", got)
+	}
+	if err := w.Close(); err != nil {
+		t.Fatalf("Close: %v", err)
+	}
+	if got := w.DurableSeq(); got != 3 {
+		t.Fatalf("DurableSeq after Close = %d, want 3", got)
+	}
+}
+
+// TestFlushSealsOnceRotateEveryElapsed covers the quiet-stream path: the
+// periodic Flush caller must seal a due file so offsets can be committed
+// even when Write is no longer being called.
+func TestFlushSealsOnceRotateEveryElapsed(t *testing.T) {
+	dir := t.TempDir()
+	w, err := New(dir, testOpts(1<<20, time.Minute))
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+	defer w.Close()
+	if err := w.Write(model.LogEvent{
+		Timestamp: time.Now().UTC(), Project: "p", LogID: "l", Level: "INFO", Message: "m",
+	}); err != nil {
+		t.Fatalf("Write: %v", err)
+	}
+	if got := w.DurableSeq(); got != 0 {
+		t.Fatalf("DurableSeq before Flush = %d, want 0", got)
+	}
+	w.mu.Lock()
+	w.openedAt = time.Now().Add(-2 * time.Minute)
+	w.mu.Unlock()
+	if err := w.Flush(); err != nil {
+		t.Fatalf("Flush: %v", err)
+	}
+	if got := w.DurableSeq(); got != 1 {
+		t.Fatalf("DurableSeq after due Flush = %d, want 1", got)
+	}
+	if tail := w.Tail(); len(tail) != 0 {
+		t.Errorf("tail length after seal = %d, want 0", len(tail))
+	}
+}
+
 func TestWriteAndCloseRoundTrip(t *testing.T) {
 	dir := t.TempDir()
 	w, err := New(dir, testOpts(1<<20, 0)) // 1 MiB - no rotation expected

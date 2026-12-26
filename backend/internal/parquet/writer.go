@@ -15,6 +15,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/parquet-go/parquet-go"
@@ -62,6 +63,13 @@ type Writer struct {
 	projects    map[string]struct{}
 	seq         int
 
+	// writtenSeq counts events accepted by Write. durableSeq counts events
+	// that belong to a sealed file whose footer and sidecar are on disk.
+	// Consumers use these to commit Kafka offsets only once the event is
+	// durable. Atomic because DurableSeq is polled without taking w.mu.
+	writtenSeq atomic.Uint64
+	durableSeq atomic.Uint64
+
 	// tail holds events that are not yet sealed into a Parquet file.
 	// parquet-go only writes a valid footer on Close, so a sealed file is
 	// the unit of durability. Previously "make rows queryable" was
@@ -76,17 +84,16 @@ type Writer struct {
 	tailMaxRows int
 }
 
-// FlushOptions controls how Write batches events into durable rows on
-// disk and how often the active file is sealed into a new one. The two
-// rotation triggers (size + time) and the two flush triggers (rows +
-// time) operate independently, so the active file becomes visible to
-// the query API within at most flushEvery (subject to fsync latency)
-// and is rotated within at most rotateEvery or rotateBytes.
+// FlushOptions controls rotation and flush acknowledgement thresholds.
+// Rows become durable (and visible in sealed files) when the active file
+// is rotated on RotateBytes, RotateEvery, tail overflow, or Close.
+// FlushRows/FlushEvery only acknowledge buffered rows; they do not
+// publish a file, so recent events stay queryable via the tail buffer.
 type FlushOptions struct {
 	RotateBytes int64         // rotate when active file reaches this size
 	RotateEvery time.Duration // rotate when active file is this old (0 = disabled)
-	FlushRows   int64         // flush parquet row group + sidecar after N rows
-	FlushEvery  time.Duration // flush parquet row group + sidecar after this duration
+	FlushRows   int64         // acknowledge pending rows after N rows
+	FlushEvery  time.Duration // acknowledge pending rows after this duration
 
 	// TailMaxRows bounds the in-memory buffer of not-yet-sealed events.
 	// When it fills, the writer seals a file regardless of the rotation
@@ -145,11 +152,11 @@ func New(dir string, opts FlushOptions) (*Writer, error) {
 	return w, nil
 }
 
-// Write appends a single LogEvent. Writes are batched: the parquet row
-// group + sidecar are flushed when either pendingRows >= FlushRows or
-// FlushEvery has elapsed since the last flush. The active file is
-// rotated when currentSize >= RotateBytes, or when RotateEvery has
-// elapsed and the file has at least one row.
+// Write appends a single LogEvent. Pending rows are acknowledged when
+// either pendingRows >= FlushRows or FlushEvery has elapsed since the
+// last flush; the active file is sealed (making rows durable) when
+// currentSize >= RotateBytes, when RotateEvery has elapsed and the file
+// has at least one row, or when the tail buffer fills.
 func (w *Writer) Write(ev model.LogEvent) error {
 	w.mu.Lock()
 	defer w.mu.Unlock()
@@ -157,6 +164,7 @@ func (w *Writer) Write(ev model.LogEvent) error {
 	if _, err := w.out.Write([]model.LogEvent{ev}); err != nil {
 		return fmt.Errorf("parquet: write row: %w", err)
 	}
+	w.writtenSeq.Add(1)
 
 	// Mirror the row into the not-yet-sealed tail so queries can serve
 	// recent events without waiting for a file seal. tailFull is computed
@@ -213,14 +221,19 @@ func (w *Writer) Write(ev model.LogEvent) error {
 	return nil
 }
 
-// Flush makes pending rows durable to disk. If there are no pending rows
-// this is a no-op aside from resetting the flush timer. When there are
-// pending rows the active file is sealed and a new one is opened, so
-// callers should be aware that Flush can rotate the file. Safe to call
-// concurrently.
+// Flush acknowledges pending rows and seals the active file when the
+// time-based rotation deadline has passed. This lets a periodic caller
+// make buffered rows durable on a quiet stream, where Write no longer
+// runs to check rotateEvery. Safe to call concurrently.
 func (w *Writer) Flush() error {
 	w.mu.Lock()
 	defer w.mu.Unlock()
+	if w.out == nil || w.file == nil {
+		return nil
+	}
+	if w.rotateEvery > 0 && w.rowCount > 0 && time.Since(w.openedAt) >= w.rotateEvery {
+		return w.rotateLocked()
+	}
 	return w.flushLocked()
 }
 
@@ -229,6 +242,18 @@ func (w *Writer) Flush() error {
 func (w *Writer) Rotate() error {
 	w.mu.Lock()
 	defer w.mu.Unlock()
+	return w.rotateLocked()
+}
+
+// Seal makes all rows written so far durable by rotating the active file
+// when it has rows. Unlike Rotate it is a no-op for an empty active file.
+// Used on graceful shutdown before the final offset commit.
+func (w *Writer) Seal() error {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	if w.out == nil || w.file == nil || w.rowCount == 0 {
+		return nil
+	}
 	return w.rotateLocked()
 }
 
@@ -258,18 +283,18 @@ func (w *Writer) Tail() []model.LogEvent {
 	return out
 }
 
-// resetTailLocked drops buffered not-yet-sealed events after they have
-// been durably sealed into a Parquet file. Caller must hold w.mu (or be
-// the seal path that already does).
-func (w *Writer) resetTailLocked() {
-	w.tailMu.Lock()
-	w.tail = w.tail[:0]
-	w.tailMu.Unlock()
-}
-
 // RotateBytes returns the byte threshold at which the writer rotates
 // files. Used by the compactor to size its batches.
 func (w *Writer) RotateBytes() int64 { return w.rotateBytes }
+
+// WrittenSeq returns the number of events accepted by Write so far.
+func (w *Writer) WrittenSeq() uint64 { return w.writtenSeq.Load() }
+
+// DurableSeq returns the number of events that have been sealed into a
+// Parquet file whose footer and sidecar index are on disk. Events up to
+// this sequence number survive a crash; later events are still buffered
+// in the active file or tail. Safe for concurrent use.
+func (w *Writer) DurableSeq() uint64 { return w.durableSeq.Load() }
 
 // ActiveBaseName returns the base name (no extension) of the writer's
 // current Parquet file, or "" if none is open. Safe for concurrent use.
@@ -336,11 +361,14 @@ func (w *Writer) SweepRetention(now time.Time, ttl time.Duration) (RetentionResu
 		if st, err := os.Stat(pqPath); err == nil {
 			res.BytesFreed += st.Size()
 		}
-		if err := os.Remove(pqPath); err != nil && !os.IsNotExist(err) {
+		// Drop the sidecar first so an index reload landing between the
+		// removals stops serving the entry instead of hitting a cached,
+		// now-stale entry with a missing parquet file.
+		if err := os.Remove(path); err != nil && !os.IsNotExist(err) {
 			res.Skipped++
 			continue
 		}
-		if err := os.Remove(path); err != nil && !os.IsNotExist(err) {
+		if err := os.Remove(pqPath); err != nil && !os.IsNotExist(err) {
 			res.Skipped++
 			continue
 		}
@@ -489,15 +517,30 @@ func (w *Writer) closeLocked() error {
 		Projects:  sortedKeys(w.projects),
 		SizeBytes: fileSize(w.currentPath),
 	}
-	if err := writeIndex(w.currentPath, idx); err != nil {
+
+	tmpName, err := prepareIndex(w.currentPath, idx)
+	if err != nil {
 		return err
 	}
 
-	// The sealed file now carries these rows, so drop them from the
-	// not-yet-sealed tail to avoid serving them twice. Do this only after
-	// the sidecar is durable; if the seal fails the rows stay in the tail
-	// and remain queryable.
-	w.resetTailLocked()
+	// Publishing the sidecar and dropping the tail must be atomic with
+	// respect to Tail() readers. Otherwise a query that reloads the index
+	// after the sidecar appears but reads the tail before it is cleared
+	// would return the sealed rows twice. Only the rename and clear sit
+	// in this critical section; the fsync above happens outside it so
+	// queries aren't blocked on index I/O.
+	w.tailMu.Lock()
+	err = os.Rename(tmpName, w.currentPath+idxSuffix)
+	if err == nil {
+		w.tail = w.tail[:0]
+	}
+	w.tailMu.Unlock()
+	if err != nil {
+		os.Remove(tmpName)
+		return fmt.Errorf("parquet: rename index: %w", err)
+	}
+
+	w.durableSeq.Store(w.writtenSeq.Load())
 
 	w.out = nil
 	w.file = nil
@@ -507,32 +550,45 @@ func (w *Writer) closeLocked() error {
 // writeIndex serialises idx as JSON to <parquetPath>.idx.json using a temp
 // file + rename for atomicity.
 func writeIndex(parquetPath string, idx Index) error {
+	tmpName, err := prepareIndex(parquetPath, idx)
+	if err != nil {
+		return err
+	}
+	defer os.Remove(tmpName)
+	if err := os.Rename(tmpName, parquetPath+idxSuffix); err != nil {
+		return fmt.Errorf("parquet: rename index: %w", err)
+	}
+	return nil
+}
+
+// prepareIndex encodes idx into a synced temp file next to parquetPath
+// and returns its name. The caller renames it into place.
+func prepareIndex(parquetPath string, idx Index) (string, error) {
 	idxPath := parquetPath + idxSuffix
 	tmp, err := os.CreateTemp(filepath.Dir(parquetPath), filepath.Base(idxPath)+".tmp-*")
 	if err != nil {
-		return fmt.Errorf("parquet: create index tmp: %w", err)
+		return "", fmt.Errorf("parquet: create index tmp: %w", err)
 	}
 	tmpName := tmp.Name()
-	defer os.Remove(tmpName)
 
 	// Compact JSON: these sidecars are re-read on every index Reload, so
 	// indentation would multiply the bytes read for no benefit.
 	enc := json.NewEncoder(tmp)
 	if err := enc.Encode(idx); err != nil {
 		tmp.Close()
-		return fmt.Errorf("parquet: encode index: %w", err)
+		os.Remove(tmpName)
+		return "", fmt.Errorf("parquet: encode index: %w", err)
 	}
 	if err := tmp.Sync(); err != nil {
 		tmp.Close()
-		return fmt.Errorf("parquet: sync index tmp: %w", err)
+		os.Remove(tmpName)
+		return "", fmt.Errorf("parquet: sync index tmp: %w", err)
 	}
 	if err := tmp.Close(); err != nil {
-		return fmt.Errorf("parquet: close index tmp: %w", err)
+		os.Remove(tmpName)
+		return "", fmt.Errorf("parquet: close index tmp: %w", err)
 	}
-	if err := os.Rename(tmpName, idxPath); err != nil {
-		return fmt.Errorf("parquet: rename index: %w", err)
-	}
-	return nil
+	return tmpName, nil
 }
 
 func fileSize(path string) int64 {

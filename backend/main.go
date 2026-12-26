@@ -63,7 +63,7 @@ func retentionLoop(ctx context.Context, pw *parquet.Writer, ttl, interval time.D
 // compactionLoop merges small sealed Parquet files into bigger ones
 // every interval. A failed compaction is logged but not fatal — the
 // next tick retries. The writer's active file is never a source.
-func compactionLoop(ctx context.Context, pw *parquet.Writer, compactor *parquet.Compactor, interval time.Duration, logger *slog.Logger) {
+func compactionLoop(ctx context.Context, pw *parquet.Writer, compactor *parquet.Compactor, loader *api.IndexLoader, interval time.Duration, logger *slog.Logger) {
 	if compactor == nil || interval <= 0 {
 		return
 	}
@@ -80,6 +80,11 @@ func compactionLoop(ctx context.Context, pw *parquet.Writer, compactor *parquet.
 				continue
 			}
 			if res.Merged > 0 {
+				// Pick up the merged file (and drop deleted sources)
+				// immediately instead of waiting for the next reload tick.
+				if err := loader.Reload(); err != nil {
+					logger.Warn("index reload after compaction", "err", err)
+				}
 				logger.Info("compaction sweep",
 					"merged", res.Merged,
 					"scanned", res.Scanned,
@@ -197,7 +202,7 @@ func run(logger *slog.Logger) error {
 	wg.Add(1)
 	go func() {
 		defer wg.Done()
-		compactionLoop(rootCtx, pw, compactor, cfg.CompactionInterval, logger)
+		compactionLoop(rootCtx, pw, compactor, loader, cfg.CompactionInterval, logger)
 	}()
 
 	wg.Add(1)

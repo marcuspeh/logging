@@ -1,6 +1,7 @@
 package api
 
 import (
+	"container/heap"
 	"errors"
 	"fmt"
 	"io"
@@ -103,42 +104,12 @@ func NewEngine(loader *IndexLoader, logger *slog.Logger, tail ...TailSource) *En
 // skip we also reload the index in the background so the bad entry is
 // dropped from future queries (the writer may not have finished flushing
 // it yet).
+const maxQueryAttempts = 3
+
 func (e *Engine) Execute(q Query) (Response, error) {
 	matcher, err := compileKeyword(q.Keyword)
 	if err != nil {
 		return Response{Count: 0, Results: []ResultRow{}}, fmt.Errorf("keyword: %w", err)
-	}
-	entries := e.loader.Filter(q)
-	// Not-yet-sealed events live only in the writer's tail buffer, so the
-	// sealed-file index alone would miss the most recent logs.
-	var tailRows []model.LogEvent
-	if e.tail != nil {
-		tailRows = e.tail.Tail()
-	}
-	if len(entries) == 0 && len(tailRows) == 0 {
-		return Response{Count: 0, Results: []ResultRow{}}, nil
-	}
-
-	cursors := make([]cursor, 0, len(entries))
-	skipped := make([]string, 0)
-	for _, ent := range entries {
-		rows, err := scanParquetRows(ent.Path, q, matcher)
-		if err != nil {
-			e.logger.Warn("skipping unreadable parquet file", "path", ent.Path, "err", err)
-			skipped = append(skipped, ent.Path)
-			continue
-		}
-		cursors = append(cursors, cursor{rows: rows})
-	}
-	if len(skipped) > 0 {
-		// Refresh the index so the bad entries stop being served. A
-		// writer still flushing them will re-add them once the file
-		// is valid; the IndexLoader validator catches that case.
-		go func() {
-			if err := e.loader.Reload(); err != nil {
-				e.logger.Warn("index reload after skip", "err", err)
-			}
-		}()
 	}
 
 	limit := q.Limit
@@ -148,48 +119,78 @@ func (e *Engine) Execute(q Query) (Response, error) {
 	if limit > 1000 {
 		limit = 1000
 	}
-
 	offset := q.Offset
 	if offset < 0 {
 		offset = 0
 	}
+	// Keep only as many rows as the requested page can need. Count is
+	// still the true total because every match increments the collector.
+	keep := offset + limit
+	if offset > int(^uint(0)>>1)-limit {
+		keep = int(^uint(0) >> 1)
+	}
 
-	// Collect every row that matches the per-row predicates so the
-	// reported Count is the true total (clients need it to drive
-	// pagination UI). The bounded heap was a micro-optimisation that
-	// got in the way of accurate pagination; rows are already bounded
-	// by the parquet file scan.
-	var all []model.LogEvent
-	for _, c := range cursors {
-		for _, r := range c.rows {
-			if !rowMatches(r, q, matcher) {
+	var collector *rowCollector
+	for attempt := 0; attempt < maxQueryAttempts; attempt++ {
+		entries := e.loader.Filter(q)
+		collector = newRowCollector(q.Order, keep)
+		skipped := make([]string, 0)
+		retry := false
+		for _, ent := range entries {
+			// Collect one file at a time so a mid-stream read error discards
+			// the whole file instead of leaving partial rows in the result.
+			fileRows := newRowCollector(q.Order, keep)
+			if err := scanParquetRows(ent.Path, q, matcher, fileRows.add); err != nil {
+				if errors.Is(err, os.ErrNotExist) {
+					// Compaction or retention removed a file this index
+					// snapshot still references. Reload and retry so the
+					// query sees the replacement (or drops deleted data)
+					// instead of silently losing rows.
+					retry = true
+					if attempt+1 < maxQueryAttempts {
+						break
+					}
+					e.logger.Debug("parquet file disappeared during query", "path", ent.Path)
+					skipped = append(skipped, ent.Path)
+					continue
+				}
+				e.logger.Warn("skipping unreadable parquet file", "path", ent.Path, "err", err)
+				skipped = append(skipped, ent.Path)
 				continue
 			}
-			all = append(all, r)
+			collector.absorb(fileRows)
 		}
-	}
-	for _, r := range tailRows {
-		if !rowMatches(r, q, matcher) {
+		if retry && attempt+1 < maxQueryAttempts {
+			if err := e.loader.Reload(); err != nil {
+				e.logger.Warn("index reload after missing file", "err", err)
+			}
 			continue
 		}
-		all = append(all, r)
+		if len(skipped) > 0 {
+			// Refresh the index so the bad entries stop being served. A
+			// writer still flushing them will re-add them once the file
+			// is valid; the IndexLoader validator catches that case.
+			go func() {
+				if err := e.loader.Reload(); err != nil {
+					e.logger.Warn("index reload after skip", "err", err)
+				}
+			}()
+		}
+		break
 	}
 
-	if q.Order == OrderAsc {
-		sort.Slice(all, func(i, j int) bool { return all[i].Timestamp.Before(all[j].Timestamp) })
-	} else {
-		sort.Slice(all, func(i, j int) bool { return all[i].Timestamp.After(all[j].Timestamp) })
+	// Not-yet-sealed events live only in the writer's tail buffer, so the
+	// sealed-file index alone would miss the most recent logs.
+	if e.tail != nil {
+		for _, r := range e.tail.Tail() {
+			if rowMatches(r, q, matcher) {
+				collector.add(r)
+			}
+		}
 	}
-	if offset > len(all) {
-		offset = len(all)
-	}
-	end := offset + limit
-	if end > len(all) {
-		end = len(all)
-	}
-	page := all[offset:end]
 
-	resp := Response{Count: len(all), Results: make([]ResultRow, 0, len(page))}
+	page := collector.page(offset, limit)
+	resp := Response{Count: collector.count, Results: make([]ResultRow, 0, len(page))}
 	for _, ev := range page {
 		resp.Results = append(resp.Results, ResultRow{
 			Timestamp: ev.Timestamp,
@@ -203,27 +204,107 @@ func (e *Engine) Execute(q Query) (Response, error) {
 	return resp, nil
 }
 
-type cursor struct {
-	rows []model.LogEvent
+// rowCollector counts every matching row but retains only the best
+// `keep` (offset+limit) rows according to the requested order. The heap
+// root is the worst retained row, so a large result set costs O(keep)
+// memory instead of O(matches).
+type rowCollector struct {
+	order Order
+	keep  int
+	count int
+	rows  []model.LogEvent
 }
 
-// scanParquetRows returns only rows of a file matching q. It opens the
-// file once and prunes row groups using the timestamp column's index
-// statistics, so a narrow time window decodes only the row groups that
-// can contain matches instead of every row in the file.
-func scanParquetRows(path string, q Query, matcher *keywordMatcher) ([]model.LogEvent, error) {
+func newRowCollector(order Order, keep int) *rowCollector {
+	if keep < 0 {
+		keep = 0
+	}
+	capHint := keep
+	if capHint > 1024 {
+		capHint = 1024
+	}
+	return &rowCollector{order: order, keep: keep, rows: make([]model.LogEvent, 0, capHint)}
+}
+
+func (c *rowCollector) add(r model.LogEvent) {
+	c.count++
+	c.insert(r)
+}
+
+// absorb merges another collector built with the same order/keep. Only
+// the child's retained rows can belong in the parent's top keep, and
+// its full match count is added to the total.
+func (c *rowCollector) absorb(other *rowCollector) {
+	c.count += other.count
+	for _, r := range other.rows {
+		c.insert(r)
+	}
+}
+
+func (c *rowCollector) insert(r model.LogEvent) {
+	if c.keep == 0 {
+		return
+	}
+	if len(c.rows) < c.keep {
+		heap.Push(c, r)
+		return
+	}
+	if c.better(r, c.rows[0]) {
+		c.rows[0] = r
+		heap.Fix(c, 0)
+	}
+}
+
+// better reports whether a belongs before b in the result order.
+func (c *rowCollector) better(a, b model.LogEvent) bool {
+	if c.order == OrderAsc {
+		return a.Timestamp.Before(b.Timestamp)
+	}
+	return a.Timestamp.After(b.Timestamp)
+}
+
+// page sorts the retained rows into result order and slices the page.
+func (c *rowCollector) page(offset, limit int) []model.LogEvent {
+	sort.Slice(c.rows, func(i, j int) bool { return c.better(c.rows[i], c.rows[j]) })
+	if offset > len(c.rows) {
+		offset = len(c.rows)
+	}
+	end := offset + limit
+	if end > len(c.rows) {
+		end = len(c.rows)
+	}
+	return c.rows[offset:end]
+}
+
+// heap.Interface: root is the worst retained row.
+func (c *rowCollector) Len() int           { return len(c.rows) }
+func (c *rowCollector) Less(i, j int) bool { return c.better(c.rows[j], c.rows[i]) }
+func (c *rowCollector) Swap(i, j int)      { c.rows[i], c.rows[j] = c.rows[j], c.rows[i] }
+func (c *rowCollector) Push(x any)         { c.rows = append(c.rows, x.(model.LogEvent)) }
+func (c *rowCollector) Pop() any {
+	n := len(c.rows)
+	r := c.rows[n-1]
+	c.rows = c.rows[:n-1]
+	return r
+}
+
+// scanParquetRows streams rows of a file matching q to emit. It opens
+// the file once and prunes row groups using the timestamp column's
+// index statistics, so a narrow time window decodes only the row groups
+// that can contain matches instead of every row in the file.
+func scanParquetRows(path string, q Query, matcher *keywordMatcher, emit func(model.LogEvent)) error {
 	f, err := os.Open(path)
 	if err != nil {
-		return nil, err
+		return err
 	}
 	defer f.Close()
 	st, err := f.Stat()
 	if err != nil {
-		return nil, err
+		return err
 	}
 	pf, err := parquetgo.OpenFile(f, st.Size())
 	if err != nil {
-		return nil, wrapScanErr(path, err)
+		return wrapScanErr(path, err)
 	}
 
 	groups := pf.RowGroups()
@@ -234,7 +315,7 @@ func scanParquetRows(path string, q Query, matcher *keywordMatcher) ([]model.Log
 		}
 	}
 	if len(selected) == 0 {
-		return nil, nil
+		return nil
 	}
 
 	// A RowGroup is not an io.ReaderAt, so read it via the row-group
@@ -244,28 +325,35 @@ func scanParquetRows(path string, q Query, matcher *keywordMatcher) ([]model.Log
 
 	total := int(rr.NumRows())
 	if total <= 0 {
-		return nil, nil
+		return nil
 	}
-	buf := make([]model.LogEvent, total)
-	n := 0
-	for n < total {
-		read, rerr := rr.Read(buf[n:])
-		n += read
+	const chunkRows = 4096
+	size := chunkRows
+	if total < size {
+		size = total
+	}
+	buf := make([]model.LogEvent, size)
+	readRows := 0
+	for readRows < total {
+		n, rerr := rr.Read(buf)
+		for i := 0; i < n; i++ {
+			r := buf[i]
+			if rowMatches(r, q, matcher) {
+				emit(r)
+			}
+		}
+		readRows += n
 		if rerr != nil {
 			if errors.Is(rerr, io.EOF) {
 				break
 			}
-			return nil, wrapScanErr(path, rerr)
+			return wrapScanErr(path, rerr)
+		}
+		if n == 0 {
+			break
 		}
 	}
-
-	out := make([]model.LogEvent, 0, n)
-	for _, r := range buf[:n] {
-		if rowMatches(r, q, matcher) {
-			out = append(out, r)
-		}
-	}
-	return out, nil
+	return nil
 }
 
 func wrapScanErr(path string, err error) error {
@@ -292,15 +380,38 @@ func rowGroupOverlaps(g parquetgo.RowGroup, q Query) bool {
 		return true
 	}
 	// LogEvent maps time.Time to parquet Timestamp(Nanosecond), so the
-	// physical values are nanoseconds since the Unix epoch.
-	minV, maxV := ci.MinValue(0), ci.MaxValue(0)
-	if minV.IsNull() || maxV.IsNull() {
+	// physical values are nanoseconds since the Unix epoch. A row group
+	// can span multiple pages, so take the bounds across every page.
+	var minV, maxV int64
+	haveBounds := false
+	for i := 0; i < ci.NumPages(); i++ {
+		if ci.NullPage(i) {
+			continue
+		}
+		lo, hi := ci.MinValue(i), ci.MaxValue(i)
+		if lo.IsNull() || hi.IsNull() {
+			return true
+		}
+		l, h := lo.Int64(), hi.Int64()
+		if !haveBounds {
+			minV, maxV = l, h
+			haveBounds = true
+			continue
+		}
+		if l < minV {
+			minV = l
+		}
+		if h > maxV {
+			maxV = h
+		}
+	}
+	if !haveBounds {
 		return true
 	}
-	if !q.From.IsZero() && maxV.Int64() < q.From.UnixNano() {
+	if !q.From.IsZero() && maxV < q.From.UnixNano() {
 		return false
 	}
-	if !q.To.IsZero() && minV.Int64() > q.To.UnixNano() {
+	if !q.To.IsZero() && minV > q.To.UnixNano() {
 		return false
 	}
 	return true
