@@ -17,7 +17,6 @@ import (
 )
 
 // LogIDKey is the context.Context key used to store the correlation id
-// (mirrors go-tools/logger.LogIDKey so callers don't need the dep).
 // Use WithLogID to attach one.
 const LogIDKey = "log_id"
 
