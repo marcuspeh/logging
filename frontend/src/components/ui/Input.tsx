@@ -21,7 +21,7 @@ export const Input = React.forwardRef<HTMLInputElement, InputProps>(
           ref={ref}
           value={value}
           className={cn(
-            "flex w-full rounded-md border border-border bg-surface py-2.5 text-sm leading-5 text-ink transition-colors file:border-0 file:bg-transparent file:text-sm file:font-medium placeholder:text-neutral focus-visible:outline-none focus-visible:border-primary focus-visible:ring-[3px] focus-visible:ring-[rgba(99,102,241,0.12)] aria-[invalid=true]:border-error disabled:cursor-not-allowed disabled:opacity-50",
+            "flex w-full rounded-md border border-border bg-surface py-2.5 text-sm leading-5 text-ink transition-colors file:border-0 file:bg-transparent file:text-sm file:font-medium placeholder:text-neutral focus-visible:outline-none focus-visible:border-primary focus-visible:shadow-focus-ring aria-[invalid=true]:border-error disabled:cursor-not-allowed disabled:opacity-50",
             icon ? "pl-10" : "pl-3.5",
             showClear ? "pr-10" : "pr-3.5",
             className,
@@ -32,7 +32,7 @@ export const Input = React.forwardRef<HTMLInputElement, InputProps>(
           <button
             type="button"
             onClick={onClear}
-            className="absolute right-3 flex h-5 w-5 items-center justify-center rounded text-neutral hover:text-ink transition-colors"
+            className="absolute right-3 flex h-5 w-5 items-center justify-center rounded-md text-neutral transition duration-200 hover:-translate-y-px hover:text-ink focus-visible:outline-none focus-visible:shadow-focus-ring"
             tabIndex={-1}
             aria-label="Clear"
           >

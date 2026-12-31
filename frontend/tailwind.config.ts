@@ -9,6 +9,7 @@ export default {
           DEFAULT: "#6366F1",
           hover: "#4F46E5",
         },
+        secondary: "#20970B",
         neutral: "#9C9C9C",
         background: "#FAFAFA",
         surface: "#FFFFFF",
@@ -30,8 +31,19 @@ export default {
         },
       },
       fontFamily: {
+        display: [
+          "General Sans",
+          "ui-sans-serif",
+          "system-ui",
+          "-apple-system",
+          "Segoe UI",
+          "Roboto",
+          "Helvetica Neue",
+          "Arial",
+          "sans-serif",
+        ],
         sans: [
-          "IBM Plex Sans",
+          "DM Sans",
           "ui-sans-serif",
           "system-ui",
           "-apple-system",

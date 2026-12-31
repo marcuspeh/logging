@@ -91,7 +91,7 @@ function LevelBadge({ level }: { level: string }) {
   return (
     <span
       className={cn(
-        "px-3 py-1 rounded text-caption border font-mono uppercase tracking-wider",
+        "px-3 py-1 rounded-full text-caption border font-mono uppercase tracking-wider",
         colors[level] ?? colors.DEBUG,
       )}
     >
@@ -346,7 +346,7 @@ export function QueryPage() {
         <div className="flex items-center justify-between">
           <div className="flex items-center gap-2 text-ink">
             <Terminal className="w-5 h-5 text-ink" />
-            <h2 className="font-bold text-subhead tracking-[-0.03em]">LOGGING</h2>
+            <h2 className="font-display font-bold text-subhead tracking-[-0.03em]">LOGGING</h2>
           </div>
           <div className="flex items-center gap-3">
             <div className="text-caption font-medium text-ink-secondary bg-surface px-3 py-1 rounded border border-border">
@@ -536,7 +536,7 @@ export function QueryPage() {
           <button
             type="button"
             onClick={() => query.refetch()}
-            className="inline-flex h-8 items-center rounded-md border border-error px-3 text-small font-medium text-error transition duration-200 hover:-translate-y-px hover:bg-error/10 focus-visible:outline-none focus-visible:ring-[3px] focus-visible:ring-[rgba(99,102,241,0.12)]"
+            className="inline-flex h-8 items-center rounded-md border border-error px-3 text-small font-medium text-error transition duration-200 hover:-translate-y-px hover:bg-error/10 focus-visible:outline-none focus-visible:shadow-focus-ring"
           >
             Retry
           </button>
@@ -548,7 +548,7 @@ export function QueryPage() {
         {!enabled ? (
           <div className="py-24 text-center text-ink-secondary font-sans flex flex-col items-center justify-center">
             <Terminal className="w-12 h-12 mb-4 text-neutral" />
-            <p className="font-bold text-subhead tracking-[-0.03em] text-ink">No filters set</p>
+            <p className="font-display font-bold text-subhead tracking-[-0.03em] text-ink">No filters set</p>
             <p className="text-body mt-1">Type a project or Log ID to start.</p>
           </div>
         ) : filteredRows.length > 0 ? (
@@ -588,13 +588,13 @@ export function QueryPage() {
                             e.stopPropagation();
                             updateParams("project", row.project);
                           }}
-                          className="font-medium text-primary flex items-center gap-2 bg-primary/10 hover:bg-primary hover:text-surface hover:border-primary cursor-pointer transition-colors duration-200 px-3 py-1 rounded border border-primary/20"
+                          className="font-medium text-primary flex items-center gap-2 bg-primary/10 hover:bg-primary-hover hover:text-surface hover:border-primary-hover cursor-pointer transition-colors duration-200 px-3 py-1 rounded-full border border-primary/20"
                           title="Filter by this project"
                         >
                           <Terminal className="w-3 h-3" /> {row.project}
                         </span>
                         {row.caller ? (
-                          <span className="flex items-center gap-2 text-gray-600 truncate bg-gray-100 px-3 py-1 rounded border border-border">
+                          <span className="flex items-center gap-2 text-gray-600 truncate bg-gray-100 px-3 py-1 rounded-full">
                             <FileCode2 className="w-3 h-3" /> {row.caller}
                           </span>
                         ) : null}
@@ -603,7 +603,7 @@ export function QueryPage() {
                             e.stopPropagation();
                             updateParams("logId", row.logid);
                           }}
-                          className="flex items-center gap-2 text-gray-600 bg-gray-100 hover:bg-primary/10 hover:text-primary hover:border-primary cursor-pointer transition-colors duration-200 px-3 py-1 rounded border border-border"
+                          className="flex items-center gap-2 text-gray-600 bg-gray-100 hover:bg-primary/10 hover:text-primary hover:border-primary cursor-pointer transition-colors duration-200 px-3 py-1 rounded-full border border-transparent"
                           title="Search for this Log ID"
                         >
                           <Fingerprint className="w-3 h-3" /> {row.logid}
@@ -700,7 +700,7 @@ export function QueryPage() {
                     setDisplayLimit((prev) => prev + DEFAULT_VIEW);
                   }}
                   disabled={viewLoading}
-                  className="inline-flex h-[38px] items-center justify-center gap-2 rounded-md border border-border bg-transparent px-6 text-small font-medium text-ink font-sans transition duration-200 hover:-translate-y-px hover:bg-background focus-visible:outline-none focus-visible:ring-[3px] focus-visible:ring-[rgba(99,102,241,0.12)] disabled:opacity-50 disabled:hover:translate-y-0"
+                  className="inline-flex h-[38px] items-center justify-center gap-2 rounded-md border border-border bg-transparent px-6 text-small font-medium text-ink font-sans transition duration-200 hover:-translate-y-px hover:bg-background focus-visible:outline-none focus-visible:shadow-focus-ring disabled:opacity-50 disabled:hover:translate-y-0"
                 >
                   <ChevronDown className="w-4 h-4" />
                   View More Logs
@@ -712,7 +712,7 @@ export function QueryPage() {
                 <button
                   onClick={loadMore}
                   disabled={query.isFetching}
-                  className="inline-flex h-[38px] items-center justify-center gap-2 rounded-md border border-border bg-transparent px-6 text-small font-medium text-ink font-sans transition duration-200 hover:-translate-y-px hover:bg-background focus-visible:outline-none focus-visible:ring-[3px] focus-visible:ring-[rgba(99,102,241,0.12)] disabled:opacity-50 disabled:hover:translate-y-0"
+                  className="inline-flex h-[38px] items-center justify-center gap-2 rounded-md border border-border bg-transparent px-6 text-small font-medium text-ink font-sans transition duration-200 hover:-translate-y-px hover:bg-background focus-visible:outline-none focus-visible:shadow-focus-ring disabled:opacity-50 disabled:hover:translate-y-0"
                 >
                   <ChevronDown className="w-4 h-4" />
                   {query.isFetching ? "Loading…" : `Load more from server (${rows.length} of ${totalCount})`}
@@ -723,7 +723,7 @@ export function QueryPage() {
         ) : (
           <div className="py-24 text-center text-ink-secondary font-sans flex flex-col items-center justify-center">
             <Terminal className="w-12 h-12 mb-4 text-neutral" />
-            <p className="font-bold text-subhead tracking-[-0.03em] text-ink">No logs found</p>
+            <p className="font-display font-bold text-subhead tracking-[-0.03em] text-ink">No logs found</p>
             <p className="text-body mt-1">Try adjusting your filters or search query.</p>
           </div>
         )}
@@ -758,7 +758,7 @@ export function QueryPage() {
               reset();
               setSearchParams(new URLSearchParams(), { replace: true });
             }}
-            className="inline-flex rounded-md text-caption text-ink-secondary hover:text-ink transition duration-200 hover:-translate-y-px focus-visible:outline-none focus-visible:ring-[3px] focus-visible:ring-[rgba(99,102,241,0.12)]"
+            className="inline-flex rounded-md text-caption text-ink-secondary hover:text-ink transition duration-200 hover:-translate-y-px focus-visible:outline-none focus-visible:shadow-focus-ring"
           >
             Reset filters
           </button>
