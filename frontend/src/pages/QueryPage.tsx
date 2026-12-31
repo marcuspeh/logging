@@ -346,7 +346,7 @@ export function QueryPage() {
         <div className="flex items-center justify-between">
           <div className="flex items-center gap-2 text-ink">
             <Terminal className="w-5 h-5 text-ink" />
-            <h2 className="font-display font-bold text-subhead tracking-[-0.03em]">LOGGING</h2>
+            <h2 className="font-bold text-subhead tracking-[-0.03em]">LOGGING</h2>
           </div>
           <div className="flex items-center gap-3">
             <div className="text-caption font-medium text-ink-secondary bg-surface px-3 py-1 rounded border border-border">
@@ -548,7 +548,7 @@ export function QueryPage() {
         {!enabled ? (
           <div className="py-24 text-center text-ink-secondary font-sans flex flex-col items-center justify-center">
             <Terminal className="w-12 h-12 mb-4 text-neutral" />
-            <p className="font-display font-bold text-subhead tracking-[-0.03em] text-ink">No filters set</p>
+            <p className="font-bold text-subhead tracking-[-0.03em] text-ink">No filters set</p>
             <p className="text-body mt-1">Type a project or Log ID to start.</p>
           </div>
         ) : filteredRows.length > 0 ? (
@@ -723,7 +723,7 @@ export function QueryPage() {
         ) : (
           <div className="py-24 text-center text-ink-secondary font-sans flex flex-col items-center justify-center">
             <Terminal className="w-12 h-12 mb-4 text-neutral" />
-            <p className="font-display font-bold text-subhead tracking-[-0.03em] text-ink">No logs found</p>
+            <p className="font-bold text-subhead tracking-[-0.03em] text-ink">No logs found</p>
             <p className="text-body mt-1">Try adjusting your filters or search query.</p>
           </div>
         )}

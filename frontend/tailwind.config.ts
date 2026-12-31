@@ -31,7 +31,7 @@ export default {
       },
       fontFamily: {
         sans: [
-          "DM Sans",
+          "IBM Plex Sans",
           "ui-sans-serif",
           "system-ui",
           "-apple-system",
@@ -39,13 +39,6 @@ export default {
           "Roboto",
           "Helvetica Neue",
           "Arial",
-          "sans-serif",
-        ],
-        display: [
-          "General Sans",
-          "DM Sans",
-          "ui-sans-serif",
-          "system-ui",
           "sans-serif",
         ],
         mono: [
