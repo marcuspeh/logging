@@ -45,7 +45,7 @@ export function JsonHighlighter({ code, className }: JsonHighlighterProps) {
 
       if (matchIndex > lastIndex) {
         elements.push(
-          <span key={`text-${lastIndex}`} className="text-slate-400">
+          <span key={`text-${lastIndex}`} className="text-neutral">
             {formattedCode.substring(lastIndex, matchIndex)}
           </span>,
         );
@@ -58,37 +58,37 @@ export function JsonHighlighter({ code, className }: JsonHighlighterProps) {
           const trailing = matchString.substring(colonIndex);
 
           elements.push(
-            <span key={`match-${matchIndex}-key`} className="text-blue-400 font-medium">
+            <span key={`match-${matchIndex}-key`} className="text-border">
               {keyString}
             </span>,
           );
           elements.push(
-            <span key={`match-${matchIndex}-colon`} className="text-slate-400">
+            <span key={`match-${matchIndex}-colon`} className="text-neutral">
               {trailing}
             </span>,
           );
         } else {
           elements.push(
-            <span key={`match-${matchIndex}`} className="text-emerald-400">
+            <span key={`match-${matchIndex}`} className="text-success">
               {matchString}
             </span>,
           );
         }
       } else if (/true|false/.test(matchString)) {
         elements.push(
-          <span key={`match-${matchIndex}`} className="text-purple-400 font-medium">
+          <span key={`match-${matchIndex}`} className="text-border">
             {matchString}
           </span>,
         );
       } else if (/null/.test(matchString)) {
         elements.push(
-          <span key={`match-${matchIndex}`} className="text-purple-400 font-medium italic">
+          <span key={`match-${matchIndex}`} className="text-neutral italic">
             {matchString}
           </span>,
         );
       } else {
         elements.push(
-          <span key={`match-${matchIndex}`} className="text-orange-400">
+          <span key={`match-${matchIndex}`} className="text-warning">
             {matchString}
           </span>,
         );
@@ -99,7 +99,7 @@ export function JsonHighlighter({ code, className }: JsonHighlighterProps) {
 
     if (lastIndex < formattedCode.length) {
       elements.push(
-        <span key={`text-${lastIndex}`} className="text-slate-400">
+        <span key={`text-${lastIndex}`} className="text-neutral">
           {formattedCode.substring(lastIndex)}
         </span>,
       );

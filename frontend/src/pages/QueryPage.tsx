@@ -79,19 +79,19 @@ function rowKey(r: LogRow, index: number): string {
   return `${r.timestamp}|${r.project}|${r.logid}|${index}`;
 }
 
-// Level badge matching the prototype palette.
+// Level badge using the semantic design tokens.
 function LevelBadge({ level }: { level: string }) {
   const colors: Record<string, string> = {
-    ERROR: "bg-red-50 text-red-700 border-red-200",
-    WARN: "bg-amber-50 text-amber-700 border-amber-200",
-    INFO: "bg-blue-50 text-blue-700 border-blue-200",
-    DEBUG: "bg-slate-50 text-slate-600 border-slate-200",
-    FATAL: "bg-purple-50 text-purple-700 border-purple-200",
+    ERROR: "bg-error/10 text-error border-error/30",
+    WARN: "bg-warning/10 text-warning border-warning/30",
+    INFO: "bg-success/10 text-success border-success/30",
+    DEBUG: "bg-background text-ink-secondary border-border",
+    FATAL: "bg-error/15 text-error border-error/40",
   };
   return (
     <span
       className={cn(
-        "px-2 py-0.5 rounded text-[10px] border font-mono font-bold uppercase tracking-wider",
+        "px-3 py-1 rounded text-caption border font-mono uppercase tracking-wider",
         colors[level] ?? colors.DEBUG,
       )}
     >
@@ -340,18 +340,16 @@ export function QueryPage() {
   };
 
   return (
-    <div className="flex flex-col h-full bg-white border border-slate-200 rounded-lg shadow-sm overflow-hidden relative">
-      <div className="absolute top-0 left-0 w-full h-1 bg-gradient-to-r from-blue-500 to-cyan-400" />
-
+    <div className="flex flex-col h-full bg-surface border border-border rounded-xl overflow-hidden relative">
       {/* Header & Filters */}
-      <div className="p-4 border-b border-slate-200 bg-slate-50/50 flex flex-col gap-4 mt-1">
+      <div className="p-4 border-b border-border bg-background flex flex-col gap-4">
         <div className="flex items-center justify-between">
-          <div className="flex items-center gap-2 text-slate-800">
-            <Terminal className="w-5 h-5 text-blue-600" />
-            <h2 className="font-mono font-semibold tracking-wider">LOGGING</h2>
+          <div className="flex items-center gap-2 text-ink">
+            <Terminal className="w-5 h-5 text-ink" />
+            <h2 className="font-display font-bold text-subhead tracking-[-0.03em]">LOGGING</h2>
           </div>
           <div className="flex items-center gap-3">
-            <div className="text-xs font-mono font-medium text-slate-500 bg-white px-2 py-1 rounded-md border border-slate-200 shadow-sm">
+            <div className="text-caption font-medium text-ink-secondary bg-surface px-3 py-1 rounded border border-border">
               {enabled
                 ? query.isFetching
                   ? "LOADING…"
@@ -392,12 +390,12 @@ export function QueryPage() {
                 setProjectOpen(false);
                 updateParams("project", "");
               }}
-              className="font-mono text-sm"
+              className="text-sm"
             />
             {projectOpen ? (
-              <div className="absolute top-full left-0 w-full mt-1 bg-white border border-slate-200 rounded-md shadow-lg max-h-60 overflow-y-auto z-20 font-mono text-sm ring-1 ring-slate-900/5">
+              <div className="absolute top-full left-0 w-full mt-1 bg-surface border border-border rounded-lg shadow-lg max-h-60 overflow-y-auto z-20 text-caption">
                 {!projectFilter && projectOptions.length > 0 ? (
-                  <div className="px-3 py-1.5 text-[10px] uppercase tracking-wider text-slate-400 bg-slate-50 border-b border-slate-100 font-bold sticky top-0">
+                  <div className="px-3 py-2 text-overline uppercase tracking-wider text-ink-secondary bg-background border-b border-border font-medium sticky top-0">
                     Suggested projects
                   </div>
                 ) : null}
@@ -406,7 +404,7 @@ export function QueryPage() {
                   .map((p) => (
                     <div
                       key={p}
-                      className="px-3 py-2 cursor-pointer hover:bg-blue-50 hover:text-blue-700 text-slate-700 transition-colors"
+                      className="px-3 py-2 cursor-pointer hover:bg-background hover:text-primary text-ink transition-colors"
                       onMouseDown={(e) => {
                         e.preventDefault();
                         updateParams("project", p);
@@ -419,7 +417,7 @@ export function QueryPage() {
                   ))}
                 {projectFilter &&
                 !projectOptions.some((p) => p.toLowerCase() === projectFilter.toLowerCase()) ? (
-                  <div className="px-3 py-2 text-slate-500 text-xs italic bg-slate-50 border-t border-slate-100">
+                  <div className="px-3 py-2 text-ink-secondary text-caption italic bg-background border-t border-border">
                     Press Enter to use "{projectFilter}"
                   </div>
                 ) : null}
@@ -435,7 +433,7 @@ export function QueryPage() {
             onChange={(e) => updateParams("q", e.target.value)}
             showClear
             onClear={() => updateParams("q", "")}
-            className="font-mono text-sm"
+            className="text-sm"
           />
 
           {/* Log ID */}
@@ -483,7 +481,7 @@ export function QueryPage() {
         {timePreset === "custom" ? (
           <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
             <label className="flex flex-col gap-1">
-              <span className="text-[10px] uppercase tracking-wider font-bold text-slate-400">
+              <span className="text-overline uppercase tracking-wider font-medium text-ink-secondary">
                 From
               </span>
               <Input
@@ -504,7 +502,7 @@ export function QueryPage() {
               />
             </label>
             <label className="flex flex-col gap-1">
-              <span className="text-[10px] uppercase tracking-wider font-bold text-slate-400">
+              <span className="text-overline uppercase tracking-wider font-medium text-ink-secondary">
                 To
               </span>
               <Input
@@ -527,18 +525,18 @@ export function QueryPage() {
 
       {/* Body */}
       {query.isError ? (
-        <div className="flex items-start gap-3 border-b border-slate-200 bg-red-50 px-4 py-3 text-sm text-red-800">
-          <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" />
+        <div className="flex items-start gap-3 border-b border-border bg-error/10 px-4 py-3 text-small text-ink">
+          <AlertTriangle className="mt-1 h-4 w-4 shrink-0 text-error" />
           <div className="flex-1">
             <p className="font-medium">Something went wrong</p>
-            <p className="mt-0.5 break-words text-red-700">
+            <p className="mt-1 break-words text-error">
               {extractErrorMessage(query.error)}
             </p>
           </div>
           <button
             type="button"
             onClick={() => query.refetch()}
-            className="rounded border border-red-300 px-2 py-1 text-xs font-medium text-red-800 hover:bg-red-100"
+            className="inline-flex h-8 items-center rounded-md border border-error px-3 text-small font-medium text-error transition duration-200 hover:-translate-y-px hover:bg-error/10 focus-visible:outline-none focus-visible:ring-[3px] focus-visible:ring-[rgba(99,102,241,0.12)]"
           >
             Retry
           </button>
@@ -546,15 +544,15 @@ export function QueryPage() {
       ) : null}
 
       {/* Log Stream */}
-      <div className="flex-1 overflow-auto bg-white relative">
+      <div className="flex-1 overflow-auto bg-surface relative">
         {!enabled ? (
-          <div className="py-24 text-center text-slate-500 font-sans flex flex-col items-center justify-center">
-            <Terminal className="w-12 h-12 mb-4 text-slate-300" />
-            <p className="text-lg font-medium text-slate-700">No filters set</p>
-            <p className="text-sm mt-1">Type a project or Log ID to start.</p>
+          <div className="py-24 text-center text-ink-secondary font-sans flex flex-col items-center justify-center">
+            <Terminal className="w-12 h-12 mb-4 text-neutral" />
+            <p className="font-display font-bold text-subhead tracking-[-0.03em] text-ink">No filters set</p>
+            <p className="text-body mt-1">Type a project or Log ID to start.</p>
           </div>
         ) : filteredRows.length > 0 ? (
-          <div className="min-w-[800px] flex flex-col font-mono text-sm divide-y divide-slate-100 pb-8">
+          <div className="min-w-[800px] flex flex-col font-mono text-small divide-y divide-border pb-8">
             {displayedRows.map((row, index) => {
               // Expand by composite key, not bare logid: one logid can
               // span many rows, so a logid-keyed toggle expands all of them.
@@ -567,8 +565,8 @@ export function QueryPage() {
                   key={rowId}
                   id={`log-${rowId}`}
                   className={cn(
-                    "group flex flex-col hover:bg-slate-50 transition-colors cursor-pointer py-3 px-4",
-                    isExpanded ? "bg-slate-50" : "",
+                    "group flex flex-col hover:bg-background transition-colors duration-200 cursor-pointer py-3 px-4",
+                    isExpanded ? "bg-background" : "",
                   )}
                   onClick={() =>
                     updateParams("expandedId", isExpanded ? "" : rowId)
@@ -576,27 +574,27 @@ export function QueryPage() {
                 >
                   {/* Header row */}
                   <div className="flex items-start gap-4">
-                    <div className="flex items-center gap-3 w-44 flex-shrink-0 pt-0.5">
-                      <span className="text-slate-400 text-xs leading-tight">
+                    <div className="flex items-center gap-3 w-44 flex-shrink-0 pt-1">
+                      <span className="text-neutral text-caption leading-tight">
                         <span className="block">{timeStr.date}</span>
                         <span className="block">{timeStr.time}</span>
                       </span>
                       <LevelBadge level={row.level} />
                     </div>
-                    <div className="flex-1 min-w-0 flex flex-col gap-1.5">
-                      <div className="flex items-center gap-3 text-xs text-slate-500 overflow-hidden">
+                    <div className="flex-1 min-w-0 flex flex-col gap-2">
+                      <div className="flex items-center gap-3 text-caption text-ink-secondary overflow-hidden">
                         <span
                           onClick={(e) => {
                             e.stopPropagation();
                             updateParams("project", row.project);
                           }}
-                          className="font-semibold text-blue-600 flex items-center gap-1.5 bg-blue-50 hover:bg-blue-100 hover:border-blue-300 cursor-pointer transition-colors px-2 py-0.5 rounded border border-blue-100"
+                          className="font-medium text-primary flex items-center gap-2 bg-primary/10 hover:bg-primary hover:text-surface hover:border-primary cursor-pointer transition-colors duration-200 px-3 py-1 rounded border border-primary/20"
                           title="Filter by this project"
                         >
                           <Terminal className="w-3 h-3" /> {row.project}
                         </span>
                         {row.caller ? (
-                          <span className="flex items-center gap-1.5 text-slate-600 truncate bg-slate-100 px-2 py-0.5 rounded border border-slate-200">
+                          <span className="flex items-center gap-2 text-gray-600 truncate bg-gray-100 px-3 py-1 rounded border border-border">
                             <FileCode2 className="w-3 h-3" /> {row.caller}
                           </span>
                         ) : null}
@@ -605,7 +603,7 @@ export function QueryPage() {
                             e.stopPropagation();
                             updateParams("logId", row.logid);
                           }}
-                          className="flex items-center gap-1.5 text-slate-500 bg-slate-50 hover:bg-blue-50 hover:text-blue-600 hover:border-blue-200 cursor-pointer transition-colors px-2 py-0.5 rounded border border-slate-200"
+                          className="flex items-center gap-2 text-gray-600 bg-gray-100 hover:bg-primary/10 hover:text-primary hover:border-primary cursor-pointer transition-colors duration-200 px-3 py-1 rounded border border-border"
                           title="Search for this Log ID"
                         >
                           <Fingerprint className="w-3 h-3" /> {row.logid}
@@ -613,7 +611,7 @@ export function QueryPage() {
                       </div>
                       <div
                         className={cn(
-                          "text-slate-800 pr-8 mt-1",
+                          "font-sans text-body text-ink pr-8 mt-1",
                           !isExpanded
                             ? "truncate"
                             : "whitespace-normal break-words leading-relaxed",
@@ -622,7 +620,7 @@ export function QueryPage() {
                         {row.message}
                       </div>
                     </div>
-                    <div className="flex-shrink-0 pt-1 text-slate-300 group-hover:text-blue-500 transition-colors">
+                    <div className="flex-shrink-0 pt-1 text-neutral group-hover:text-primary transition-colors duration-200">
                       {isExpanded ? (
                         <ChevronDown className="w-5 h-5" />
                       ) : (
@@ -644,45 +642,44 @@ export function QueryPage() {
                           onClick={(e) => e.stopPropagation()}
                         >
                           <div className="flex flex-col xl:flex-row gap-4">
-                            <div className="xl:w-1/3 min-w-[200px] flex flex-col gap-4 bg-slate-50 border border-slate-200 rounded-lg p-4 shadow-sm">
+                            <div className="xl:w-1/3 min-w-[200px] flex flex-col gap-4 bg-background border border-border rounded-lg p-4">
                               <div>
-                                <div className="text-[10px] text-slate-400 font-bold uppercase tracking-wider mb-1">
+                                <div className="text-overline text-ink-secondary font-medium uppercase tracking-wider mb-1">
                                   Log ID
                                 </div>
                                 <div
                                   onClick={() => updateParams("logId", row.logid)}
-                                  className="text-xs font-mono text-slate-700 bg-white hover:bg-blue-50 hover:text-blue-700 hover:border-blue-200 cursor-pointer transition-colors border border-slate-200 px-2 py-1.5 rounded truncate"
+                                  className="text-caption font-mono text-ink bg-surface hover:bg-primary/10 hover:text-primary hover:border-primary cursor-pointer transition-colors duration-200 border border-border px-3 py-2 rounded truncate"
                                   title="Search for this Log ID"
                                 >
                                   {row.logid}
                                 </div>
                               </div>
                               <div>
-                                <div className="text-[10px] text-slate-400 font-bold uppercase tracking-wider mb-1">
+                                <div className="text-overline text-ink-secondary font-medium uppercase tracking-wider mb-1">
                                   Source File
                                 </div>
-                                <div className="text-xs font-mono text-slate-700 bg-white border border-slate-200 px-2 py-1.5 rounded truncate">
+                                <div className="text-caption font-mono text-ink bg-surface border border-border px-3 py-2 rounded truncate">
                                   {row.caller || "—"}
                                 </div>
                               </div>
                               <div>
-                                <div className="text-[10px] text-slate-400 font-bold uppercase tracking-wider mb-1">
+                                <div className="text-overline text-ink-secondary font-medium uppercase tracking-wider mb-1">
                                   Timestamp
                                 </div>
-                                <div className="text-xs font-mono text-slate-700 bg-white border border-slate-200 px-2 py-1.5 rounded truncate">
+                                <div className="text-caption font-mono text-ink bg-surface border border-border px-3 py-2 rounded truncate">
                                   {row.timestamp}
                                 </div>
                               </div>
                             </div>
-                            <div className="flex-1 bg-slate-900 rounded-lg border border-slate-800 relative shadow-inner flex flex-col max-h-64">
-                              <div className="absolute top-0 left-0 w-1 h-full bg-blue-500 rounded-l-lg" />
-                              <div className="text-slate-400 text-[10px] uppercase tracking-wider px-4 py-3 border-b border-slate-800 flex items-center gap-2 flex-shrink-0 bg-slate-900/50">
+                            <div className="flex-1 bg-ink rounded-lg border border-border/20 relative flex flex-col max-h-64">
+                              <div className="text-neutral text-overline uppercase tracking-wider px-4 py-3 border-b border-border/20 flex items-center gap-2 flex-shrink-0">
                                 <FileCode2 className="w-3 h-3" /> Full Payload
                               </div>
-                              <div className="p-4 overflow-y-auto flex-1 [&::-webkit-scrollbar-track]:bg-slate-900 [&::-webkit-scrollbar-thumb]:bg-slate-700 [&::-webkit-scrollbar-thumb:hover]:bg-slate-600">
+                              <div className="p-4 overflow-y-auto flex-1 [&::-webkit-scrollbar-track]:bg-ink [&::-webkit-scrollbar-thumb]:bg-neutral [&::-webkit-scrollbar-thumb:hover]:bg-border">
                                 <JsonHighlighter
                                   code={detailsJson}
-                                  className="text-slate-300 text-xs"
+                                  className="text-border text-caption"
                                 />
                               </div>
                             </div>
@@ -703,7 +700,7 @@ export function QueryPage() {
                     setDisplayLimit((prev) => prev + DEFAULT_VIEW);
                   }}
                   disabled={viewLoading}
-                  className="px-6 py-2 bg-slate-100 hover:bg-slate-200 text-slate-700 text-sm font-medium rounded-full shadow-sm transition-colors border border-slate-200 flex items-center gap-2 font-sans disabled:opacity-50"
+                  className="inline-flex h-[38px] items-center justify-center gap-2 rounded-md border border-border bg-transparent px-6 text-small font-medium text-ink font-sans transition duration-200 hover:-translate-y-px hover:bg-background focus-visible:outline-none focus-visible:ring-[3px] focus-visible:ring-[rgba(99,102,241,0.12)] disabled:opacity-50 disabled:hover:translate-y-0"
                 >
                   <ChevronDown className="w-4 h-4" />
                   View More Logs
@@ -715,7 +712,7 @@ export function QueryPage() {
                 <button
                   onClick={loadMore}
                   disabled={query.isFetching}
-                  className="px-6 py-2 bg-white hover:bg-slate-50 text-slate-700 text-sm font-medium rounded-full shadow-sm transition-colors border border-slate-200 flex items-center gap-2 font-sans disabled:opacity-50"
+                  className="inline-flex h-[38px] items-center justify-center gap-2 rounded-md border border-border bg-transparent px-6 text-small font-medium text-ink font-sans transition duration-200 hover:-translate-y-px hover:bg-background focus-visible:outline-none focus-visible:ring-[3px] focus-visible:ring-[rgba(99,102,241,0.12)] disabled:opacity-50 disabled:hover:translate-y-0"
                 >
                   <ChevronDown className="w-4 h-4" />
                   {query.isFetching ? "Loading…" : `Load more from server (${rows.length} of ${totalCount})`}
@@ -724,17 +721,17 @@ export function QueryPage() {
             ) : null}
           </div>
         ) : (
-          <div className="py-24 text-center text-slate-500 font-sans flex flex-col items-center justify-center">
-            <Terminal className="w-12 h-12 mb-4 text-slate-300" />
-            <p className="text-lg font-medium text-slate-700">No logs found</p>
-            <p className="text-sm mt-1">Try adjusting your filters or search query.</p>
+          <div className="py-24 text-center text-ink-secondary font-sans flex flex-col items-center justify-center">
+            <Terminal className="w-12 h-12 mb-4 text-neutral" />
+            <p className="font-display font-bold text-subhead tracking-[-0.03em] text-ink">No logs found</p>
+            <p className="text-body mt-1">Try adjusting your filters or search query.</p>
           </div>
         )}
       </div>
 
       {/* Footer status / reset */}
       {enabled ? (
-        <div className="border-t border-slate-200 bg-slate-50/50 px-4 py-2 flex items-center justify-between text-xs text-slate-500">
+        <div className="border-t border-border bg-background px-4 py-2 flex items-center justify-between text-caption text-ink-secondary">
           <span>
             {query.isFetching
               ? "Loading…"
@@ -743,15 +740,15 @@ export function QueryPage() {
                 : levelFilter
                   ? (
                     <>
-                      Showing <strong className="text-slate-900">{filteredRows.length}</strong>{" "}
-                      of <strong className="text-slate-900">{rows.length}</strong> loaded
-                      (filtered; <strong className="text-slate-900">{totalCount}</strong> server total)
+                      Showing <strong className="text-ink font-medium">{filteredRows.length}</strong>{" "}
+                      of <strong className="text-ink font-medium">{rows.length}</strong> loaded
+                      (filtered; <strong className="text-ink font-medium">{totalCount}</strong> server total)
                     </>
                   )
                   : (
                     <>
-                      Showing <strong className="text-slate-900">{filteredRows.length}</strong> of{" "}
-                      <strong className="text-slate-900">{totalCount}</strong> result
+                      Showing <strong className="text-ink font-medium">{filteredRows.length}</strong> of{" "}
+                      <strong className="text-ink font-medium">{totalCount}</strong> result
                       {totalCount === 1 ? "" : "s"}
                     </>
                   )}
@@ -761,7 +758,7 @@ export function QueryPage() {
               reset();
               setSearchParams(new URLSearchParams(), { replace: true });
             }}
-            className="text-xs text-slate-500 hover:text-slate-800"
+            className="inline-flex rounded-md text-caption text-ink-secondary hover:text-ink transition duration-200 hover:-translate-y-px focus-visible:outline-none focus-visible:ring-[3px] focus-visible:ring-[rgba(99,102,241,0.12)]"
           >
             Reset filters
           </button>

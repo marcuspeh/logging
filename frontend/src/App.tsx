@@ -7,7 +7,7 @@ import { QueryPage } from "./pages/QueryPage";
 export function App() {
   return (
     <BrowserRouter>
-      <div className="min-h-screen bg-slate-50 text-slate-900 font-sans">
+      <div className="min-h-screen bg-background text-ink font-sans">
         <div className="h-screen p-6">
           <Routes>
             <Route path="/" element={<QueryPage />} />

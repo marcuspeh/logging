@@ -7,7 +7,7 @@ interface SelectProps extends React.SelectHTMLAttributes<HTMLSelectElement> {
 }
 
 // Select primitive mirroring the prototype: chevron pinned to the right,
-// subtle focus ring, slate border at rest.
+// subtle focus ring, border at rest.
 export const Select = React.forwardRef<HTMLSelectElement, SelectProps>(
   ({ className, options, ...props }, ref) => {
     return (
@@ -15,7 +15,7 @@ export const Select = React.forwardRef<HTMLSelectElement, SelectProps>(
         <select
           ref={ref}
           className={cn(
-            "flex h-9 w-full appearance-none rounded-md border border-slate-300 bg-white px-3 py-1 text-sm text-slate-900 shadow-sm transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500/20 focus-visible:border-blue-500 disabled:cursor-not-allowed disabled:opacity-50 cursor-pointer",
+            "flex w-full appearance-none rounded-md border border-border bg-surface py-2.5 pl-3.5 pr-10 text-sm leading-5 text-ink transition-colors focus-visible:outline-none focus-visible:border-primary focus-visible:ring-[3px] focus-visible:ring-[rgba(99,102,241,0.12)] disabled:cursor-not-allowed disabled:opacity-50 cursor-pointer",
             className,
           )}
           {...props}
@@ -26,7 +26,7 @@ export const Select = React.forwardRef<HTMLSelectElement, SelectProps>(
             </option>
           ))}
         </select>
-        <ChevronDown className="absolute right-3 h-4 w-4 text-slate-400 pointer-events-none" />
+        <ChevronDown className="absolute right-3 h-4 w-4 text-neutral pointer-events-none" />
       </div>
     );
   },

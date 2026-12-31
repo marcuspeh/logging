@@ -26,17 +26,16 @@ export function isoTimestamp(iso: string): string {
 export function levelClasses(level: Level): string {
   switch (level) {
     case "DEBUG":
-      return "bg-indigo-100 text-indigo-800 border-indigo-200";
+      return "bg-background text-ink-secondary border-border";
     case "INFO":
-      return "bg-sky-100 text-sky-800 border-sky-200";
+      return "bg-success/10 text-success border-success/30";
     case "WARN":
-      return "bg-amber-100 text-amber-800 border-amber-200";
+      return "bg-warning/10 text-warning border-warning/30";
     case "ERROR":
-      return "bg-red-100 text-red-800 border-red-200";
     case "FATAL":
-      return "bg-purple-100 text-purple-800 border-purple-200";
+      return "bg-error/10 text-error border-error/30";
     default:
-      return "bg-slate-100 text-slate-800 border-slate-200";
+      return "bg-background text-ink-secondary border-border";
   }
 }
 
