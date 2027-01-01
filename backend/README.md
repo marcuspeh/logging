@@ -19,7 +19,6 @@ backend/
 │   ├── consumer/            # Kafka consumer (at-least-once, poison-pill safe)
 │   └── api/                 # HTTP query API (index loader + query engine + server)
 ├── Dockerfile
-├── docker-compose.yml       # Kafka + collector stack
 └── go.mod
 ```
 
@@ -29,19 +28,18 @@ backend/
 # one-time
 mkdir -p /mnt/data/logging/kafka \
          /mnt/data/logging/parquet
-# edit docker-compose.yml if you want different paths
+# edit docker-compose.yml at the repo root if you want different paths
 
-cd backend
-docker compose up -d
+docker compose up -d                 # run from the repo root
 
 # smoke test (sends 1000 synthetic events, asserts API results)
-go run ./cmd/smoke -api http://localhost:4665
+(cd backend && go run ./cmd/smoke -api http://localhost:4665)
 
-docker compose down        # keeps /mnt/data/logging intact
+docker compose down                  # keeps /mnt/data/logging intact
 ```
 
 The collector listens on container port `8080`; the compose file
-maps host port `4665` to it. Override either side by editing
+maps host port `4665` to it. Override either side by editing the root
 `docker-compose.yml`.
 
 ## Endpoints

@@ -29,20 +29,22 @@ PLAN.md         Architecture, wire schema, query API, implementation order
 
 ### 1. Run the backend stack
 
+From the repo root:
+
 ```bash
-cd backend
 docker compose up -d
 docker compose ps        # wait until collector is healthy
-docker compose logs -f collector
+docker compose logs -f logging-collector
 ```
 
 The compose stack brings up:
 
 - `logging-kafka` — KRaft single-node Kafka broker on `:9092`.
 - `logging-collector` — the Go consumer + HTTP API on `:4665`.
+- `logging-frontend` — UI on `:7765`.
 
 Parquet files are written to the host directory mounted into the
-container (see `backend/docker-compose.yml`).
+container (see `docker-compose.yml` at the repo root).
 
 ### 2. Publish a few events
 
