@@ -27,10 +27,9 @@ services:
     container_name: logging-kafka
     image: apache/kafka:3.9.1
     networks:
-      - logging-net
-      - spending-tracker-net
-      - algo01-net
-      - algo02-net
+      - infra-net
+      - app-net
+      - trading-net
     ports:
       - "9092:9092"
     environment:
@@ -70,7 +69,7 @@ services:
       logging-kafka:
         condition: service_healthy
     networks:
-      - logging-net
+      - infra-net
     ports:
       - "4665:8080"
     environment:
@@ -92,11 +91,9 @@ volumes:
   kafka-data:
 
 networks:
-  logging-net:
+  infra-net:
     external: true
-  spending-tracker-net:
+  app-net:
     external: true
-  algo01-net:
-    external: true
-  algo02-net:
+  trading-net:
     external: true

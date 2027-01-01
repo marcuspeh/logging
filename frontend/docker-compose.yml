@@ -2,7 +2,7 @@
 #
 # Exposed on host port 7765. The browser talks to a single origin (:7765);
 # the bundled serve.json reverse-proxies /api/* to the backend collector
-# over the shared `logging-net` docker network. No CORS required.
+# over the shared `infra-net` docker network. No CORS required.
 #
 # Run from frontend/:  docker compose up -d --build
 
@@ -21,8 +21,8 @@ services:
     ports:
       - "7765:80"
     networks:
-      - logging-net
+      - infra-net
 
 networks:
-  logging-net:
+  infra-net:
     external: true
