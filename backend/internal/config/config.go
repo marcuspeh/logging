@@ -66,17 +66,17 @@ func Defaults() Config {
 func Load() (Config, error) {
 	cfg := Defaults()
 
-	if v := os.Getenv("KAFKA_BROKERS"); v != "" {
+	if v := os.Getenv("LOG_KAFKA_BROKERS"); v != "" {
 		brokers := splitCSV(v)
 		if len(brokers) == 0 {
-			return cfg, errors.New("config: KAFKA_BROKERS is set but empty")
+			return cfg, errors.New("config: LOG_KAFKA_BROKERS is set but empty")
 		}
 		cfg.KafkaBrokers = brokers
 	}
-	if v := os.Getenv("KAFKA_TOPIC"); v != "" {
+	if v := os.Getenv("LOG_TOPIC"); v != "" {
 		cfg.KafkaTopic = v
 	}
-	if v := os.Getenv("KAFKA_GROUP_ID"); v != "" {
+	if v := os.Getenv("LOG_GROUP_ID"); v != "" {
 		cfg.KafkaGroupID = v
 	}
 	if v := os.Getenv("PARQUET_DIR"); v != "" {

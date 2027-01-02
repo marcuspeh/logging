@@ -348,8 +348,8 @@ services:
     build: .
     depends_on: [kafka]
     environment:
-      KAFKA_BROKERS: kafka:9092
-      KAFKA_TOPIC: logs
+      LOG_KAFKA_BROKERS: kafka:9092
+      LOG_TOPIC: logs
       PARQUET_DIR: /data/parquet
       PARQUET_ROTATE_BYTES: "134217728"
       HTTP_ADDR: 8080

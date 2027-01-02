@@ -56,9 +56,9 @@ maps host port `4665` to it. Override either side by editing the root
 
 | Var | Default |
 |-----|---------|
-| `KAFKA_BROKERS` | `localhost:9092` |
-| `KAFKA_TOPIC` | `logs` |
-| `KAFKA_GROUP_ID` | `logging-collector` |
+| `LOG_KAFKA_BROKERS` | `localhost:9092` |
+| `LOG_TOPIC` | `logs` |
+| `LOG_GROUP_ID` | `logging-collector` |
 | `PARQUET_DIR` | `/data/parquet` |
 | `PARQUET_ROTATE_BYTES` | `134217728` (128 MiB) |
 | `HTTP_ADDR` | `:8080` |

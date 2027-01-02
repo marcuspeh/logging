@@ -13,9 +13,9 @@ func withEnv(t *testing.T, kv map[string]string) {
 }
 
 func TestDefaults(t *testing.T) {
-	t.Setenv("KAFKA_BROKERS", "")
-	t.Setenv("KAFKA_TOPIC", "")
-	t.Setenv("KAFKA_GROUP_ID", "")
+	t.Setenv("LOG_KAFKA_BROKERS", "")
+	t.Setenv("LOG_TOPIC", "")
+	t.Setenv("LOG_GROUP_ID", "")
 	t.Setenv("PARQUET_DIR", "")
 	t.Setenv("PARQUET_ROTATE_BYTES", "")
 	t.Setenv("HTTP_ADDR", "")
@@ -40,9 +40,9 @@ func TestDefaults(t *testing.T) {
 
 func TestLoadOverrides(t *testing.T) {
 	withEnv(t, map[string]string{
-		"KAFKA_BROKERS":        "kafka1:9092, kafka2:9092 ,kafka3:9092",
-		"KAFKA_TOPIC":          "events",
-		"KAFKA_GROUP_ID":       "group-7",
+		"LOG_KAFKA_BROKERS":    "kafka1:9092, kafka2:9092 ,kafka3:9092",
+		"LOG_TOPIC":            "events",
+		"LOG_GROUP_ID":         "group-7",
 		"PARQUET_DIR":          "/var/log/rows",
 		"PARQUET_ROTATE_BYTES": "1024",
 		"HTTP_ADDR":            ":9000",
@@ -110,10 +110,10 @@ func TestLoadInvalidDuration(t *testing.T) {
 }
 
 func TestLoadEmptyBrokers(t *testing.T) {
-	t.Setenv("KAFKA_BROKERS", "  ,  ,  ")
+	t.Setenv("LOG_KAFKA_BROKERS", "  ,  ,  ")
 
 	if _, err := Load(); err == nil {
-		t.Fatal("Load() expected error for KAFKA_BROKERS containing only whitespace, got nil")
+		t.Fatal("Load() expected error for LOG_KAFKA_BROKERS containing only whitespace, got nil")
 	}
 }
 
